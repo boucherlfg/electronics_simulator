@@ -16,9 +16,12 @@ func _ready() -> void:
 func pins() -> Dictionary:
 	return {}
 
-## Recompute `value` from input levels (pin name -> bool).
-func evaluate(_ins: Dictionary) -> void:
-	pass
+## True for parts with a propagation delay: they only change on simulation ticks.
+var ticked := false
+
+## Next output level given input levels (pin name -> bool) and the tick number.
+func next_value(_ins: Dictionary, _tick: int) -> bool:
+	return value
 
 func pin_global(pin_name: String) -> Vector2:
 	return to_global(pins()[pin_name].pos)

@@ -9,6 +9,11 @@ var connections: Array = []
 var preview: Dictionary = {}   # {comp, pin} while the user drags a new wire
 var _hover := -1
 
+var tick := 0
+var running := true
+var rate := 4.0   # ticks per second
+var _accum := 0.0
+
 func _snap(v: float) -> float:
 	return roundf(v / CELL) * CELL
 
@@ -48,26 +53,53 @@ func _unhandled_input(event: InputEvent) -> void:
 		connections.remove_at(_hover)
 		_hover = -1
 
-func _propagate() -> void:
-	var comps := get_tree().get_nodes_in_group("components")
-	for _pass in range(comps.size() + 1):
-		var changed := false
-		for comp in comps:
-			var ins := {}
-			for c in connections:
-				if c.to == comp:
-					ins[c.tp] = c.from.value
-			var before: bool = comp.value
-			comp.evaluate(ins)
-			if comp.value != before:
-				changed = true
+## Advance the simulation by one tick: every delayed part (gates, clocks) reads
+## the levels from the previous tick, then all of them switch together.
+func step() -> void:
+	tick += 1
+	var next := {}
+	for comp in get_tree().get_nodes_in_group("components"):
+		if comp.ticked:
+			next[comp] = comp.next_value(_inputs_of(comp), tick)
+	for comp in next:
+		if comp.value != next[comp]:
+			comp.value = next[comp]
+			comp.queue_redraw()
+
+func reset_sim() -> void:
+	tick = 0
+	for comp in get_tree().get_nodes_in_group("components"):
+		if comp.ticked:
+			comp.value = false
+			comp.queue_redraw()
+
+func _inputs_of(comp: Node2D) -> Dictionary:
+	var ins := {}
+	for c in connections:
+		if c.to == comp:
+			ins[c.tp] = c.from.value
+	return ins
+
+## Parts without delay (output pins) just follow their inputs.
+func _update_instant() -> void:
+	for comp in get_tree().get_nodes_in_group("components"):
+		if not comp.ticked:
+			var v: bool = comp.next_value(_inputs_of(comp), tick)
+			if v != comp.value:
+				comp.value = v
 				comp.queue_redraw()
-		if not changed:
-			break
 
 func _process(_delta: float) -> void:
 	connections = connections.filter(func(c): return is_instance_valid(c.from) and is_instance_valid(c.to))
-	_propagate()
+	if running:
+		_accum += _delta * rate
+		var n := 0
+		while _accum >= 1.0 and n < 10:
+			_accum -= 1.0
+			step()
+			n += 1
+		_accum = minf(_accum, 1.0)
+	_update_instant()
 	var mp := get_global_mouse_position()
 	_hover = -1
 	var best := HOVER_DIST / get_canvas_transform().x.x

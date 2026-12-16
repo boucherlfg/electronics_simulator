@@ -6,8 +6,8 @@ const PREFIX := "O"
 func pins() -> Dictionary:
 	return {"in": {"kind": "in", "pos": Vector2(-40, 0)}}
 
-func evaluate(ins: Dictionary) -> void:
-	value = ins.get("in", false)
+func next_value(ins: Dictionary, _tick: int) -> bool:
+	return ins.get("in", false)
 
 func _draw() -> void:
 	var lit := Color(1.0, 0.75, 0.2)

@@ -3,11 +3,13 @@ extends Node2D
 const SourceScript := preload("res://source.gd")
 const OutputScript := preload("res://output.gd")
 const NandScript := preload("res://nand.gd")
+const ClockScript := preload("res://clock.gd")
 const CELL := 20.0
 const CLICK_SLOP := 4.0   # screen px of movement still counted as a click
 
 var _palette: Control
 var _wires: Node2D
+var _sim_refresh: Callable
 const PIN_RADIUS := 10.0
 var _dragged: Node2D = null
 var _grab_offset := Vector2.ZERO
@@ -24,6 +26,7 @@ func _ready() -> void:
 	add_child(_wires)
 	_build_palette()
 	_build_info()
+	_build_sim_bar()
 
 func _build_palette() -> void:
 	var panel := PanelContainer.new()
@@ -35,6 +38,7 @@ func _build_palette() -> void:
 	_add_palette_button(box, "Digital source (drag me)", SourceScript)
 	_add_palette_button(box, "Output pin (drag me)", OutputScript)
 	_add_palette_button(box, "NAND gate (drag me)", NandScript)
+	_add_palette_button(box, "Clock (drag me)", ClockScript)
 
 func _style_button(b: Button) -> void:
 	for state in ["normal", "hover", "pressed", "focus"]:
@@ -75,6 +79,68 @@ func _build_info() -> void:
 	btn.offset_top = 10.0
 	btn.offset_bottom = 42.0
 	btn.pressed.connect(func(): panel.visible = not panel.visible)
+
+func _build_sim_bar() -> void:
+	var panel := PanelContainer.new()
+	$UI.add_child(panel)
+	panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.offset_left = 10.0
+	panel.offset_top = -10.0
+	panel.offset_bottom = -10.0
+	var row := HBoxContainer.new()
+	panel.add_child(row)
+
+	var run := Button.new()
+	run.text = "Pause"
+	run.focus_mode = Control.FOCUS_NONE
+	_style_button(run)
+	row.add_child(run)
+	var step := Button.new()
+	step.text = "Step"
+	step.focus_mode = Control.FOCUS_NONE
+	_style_button(step)
+	row.add_child(step)
+	var reset := Button.new()
+	reset.text = "Reset"
+	reset.focus_mode = Control.FOCUS_NONE
+	_style_button(reset)
+	row.add_child(reset)
+
+	var speed := HSlider.new()
+	speed.min_value = 0.5
+	speed.max_value = 30.0
+	speed.step = 0.5
+	speed.value = _wires.rate
+	speed.custom_minimum_size = Vector2(120, 0)
+	speed.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	speed.focus_mode = Control.FOCUS_NONE
+	row.add_child(speed)
+	var info := Label.new()
+	row.add_child(info)
+
+	var refresh := func():
+		info.text = " %.1f ticks/s   tick %d" % [_wires.rate, _wires.tick]
+		run.text = "Pause" if _wires.running else "Run"
+	run.pressed.connect(func():
+		_wires.running = not _wires.running
+		refresh.call())
+	step.pressed.connect(func():
+		_wires.running = false
+		_wires.step()
+		refresh.call())
+	reset.pressed.connect(func():
+		_wires.reset_sim()
+		refresh.call())
+	speed.value_changed.connect(func(v):
+		_wires.rate = v
+		refresh.call())
+	_sim_refresh = refresh
+	refresh.call()
+
+func _process(_delta: float) -> void:
+	if _sim_refresh.is_valid():
+		_sim_refresh.call()
 
 func _add_palette_button(box: Control, text: String, script: Script) -> void:
 	var b := Button.new()

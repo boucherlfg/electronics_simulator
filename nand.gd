@@ -6,6 +6,7 @@ const R := 30.0
 
 func _init() -> void:
 	half = Vector2(20.0, 30.0)
+	ticked = true   # one tick of propagation delay
 
 func pins() -> Dictionary:
 	return {
@@ -14,8 +15,8 @@ func pins() -> Dictionary:
 		"out": {"kind": "out", "pos": Vector2(40, 0)},
 	}
 
-func evaluate(ins: Dictionary) -> void:
-	value = not (ins.get("a", false) and ins.get("b", false))
+func next_value(ins: Dictionary, _tick: int) -> bool:
+	return not (ins.get("a", false) and ins.get("b", false))
 
 func _draw() -> void:
 	var col := level_color()
