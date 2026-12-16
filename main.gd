@@ -34,6 +34,23 @@ func _build_palette() -> void:
 	_add_palette_button(box, "Digital source (drag me)", SourceScript)
 	_add_palette_button(box, "Output pin (drag me)", OutputScript)
 
+func _style_button(b: Button) -> void:
+	for state in ["normal", "hover", "pressed", "focus"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.18, 0.2, 0.25)
+		if state == "hover":
+			sb.bg_color = Color(0.26, 0.29, 0.36)
+		elif state == "pressed":
+			sb.bg_color = Color(0.12, 0.13, 0.17)
+		sb.border_color = Color(1.0, 0.2, 0.2)
+		sb.set_border_width_all(2)
+		sb.set_corner_radius_all(4)
+		sb.content_margin_left = 10.0
+		sb.content_margin_right = 10.0
+		sb.content_margin_top = 4.0
+		sb.content_margin_bottom = 4.0
+		b.add_theme_stylebox_override(state, sb)
+
 func _build_info() -> void:
 	var panel := PanelContainer.new()
 	panel.visible = false
@@ -47,6 +64,7 @@ func _build_info() -> void:
 	var btn := Button.new()
 	btn.text = "i"
 	btn.focus_mode = Control.FOCUS_NONE
+	_style_button(btn)
 	btn.custom_minimum_size = Vector2(32, 32)
 	$UI.add_child(btn)
 	btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
@@ -59,6 +77,7 @@ func _build_info() -> void:
 func _add_palette_button(box: Control, text: String, script: Script) -> void:
 	var b := Button.new()
 	b.text = text
+	_style_button(b)
 	b.button_down.connect(_on_palette_down.bind(script))
 	box.add_child(b)
 
