@@ -22,16 +22,39 @@ func _ready() -> void:
 	_wires.set_script(preload("res://wires.gd"))
 	add_child(_wires)
 	_build_palette()
+	_build_info()
 
 func _build_palette() -> void:
 	var panel := PanelContainer.new()
-	panel.position = Vector2(10, 40)
+	panel.position = Vector2(10, 10)
 	$UI.add_child(panel)
 	_palette = panel
 	var box := VBoxContainer.new()
 	panel.add_child(box)
 	_add_palette_button(box, "Digital source (drag me)", SourceScript)
 	_add_palette_button(box, "Output pin (drag me)", OutputScript)
+
+func _build_info() -> void:
+	var panel := PanelContainer.new()
+	panel.visible = false
+	$UI.add_child(panel)
+	panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	panel.offset_left = -10.0
+	panel.offset_right = -10.0
+	panel.offset_top = 52.0
+	$UI/Help.reparent(panel, false)
+	var btn := Button.new()
+	btn.text = "i"
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.custom_minimum_size = Vector2(32, 32)
+	$UI.add_child(btn)
+	btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	btn.offset_left = -42.0
+	btn.offset_right = -10.0
+	btn.offset_top = 10.0
+	btn.offset_bottom = 42.0
+	btn.pressed.connect(func(): panel.visible = not panel.visible)
 
 func _add_palette_button(box: Control, text: String, script: Script) -> void:
 	var b := Button.new()
