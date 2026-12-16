@@ -2,7 +2,11 @@ extends Node2D
 ## Base class for placeable components. Subclasses define pins(), evaluate() and _draw().
 ## A component has a single output level, `value`.
 
+const IN_COLOR := Color(0.35, 0.7, 1.0)
+const OUT_COLOR := Color(1.0, 0.6, 0.2)
+
 var value := false
+var quarter_turns := 0   # rotation in 90-degree steps, clockwise
 var type_id := ""   # e.g. "nand" or "custom:<name>"
 var half := Vector2(20.0, 20.0)   # half-size of the body (world units)
 var label_name := "":
@@ -35,24 +39,71 @@ func reset_state() -> void:
 func pin_global(pin_name: String) -> Vector2:
 	return to_global(pins()[pin_name].pos)
 
+## Half-size of the body as it appears on screen (swapped when turned 90/270 degrees).
+func rot_half() -> Vector2:
+	return Vector2(half.y, half.x) if quarter_turns % 2 == 1 else half
+
+## Screen-space y of the topmost thing on the part (body or pin glyph), negative = above the origin.
+func top_extent() -> float:
+	var t := -rot_half().y
+	for pin in pins().values():
+		t = minf(t, pin.pos.rotated(rotation).y - 6.0)
+	return t
+
+func rotate_cw() -> void:
+	set_quarter_turns(quarter_turns + 1)
+
+func set_quarter_turns(q: int) -> void:
+	quarter_turns = posmod(q, 4)
+	rotation = quarter_turns * PI / 2.0
+	queue_redraw()
+
 func hit(world_pos: Vector2) -> bool:
 	var p := to_local(world_pos)
 	return absf(p.x) <= half.x and absf(p.y) <= half.y
 
 ## True when the world position is over the name drawn above the body.
 func name_hit(world_pos: Vector2) -> bool:
-	var p := to_local(world_pos)
+	var p := world_pos - global_position   # name is always drawn upright
 	var w := ThemeDB.fallback_font.get_string_size(label_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
 	var half_w := maxf(w / 2.0, 16.0) + 4.0
-	return absf(p.x) <= half_w and p.y >= -half.y - 24.0 and p.y <= -half.y
+	var top := top_extent()
+	return absf(p.x) <= half_w and p.y >= top - 24.0 and p.y <= top
 
 func toggle() -> void:
 	pass
 
+## Text is drawn upright whatever the part's rotation.
+## `aligned_pos` is the visual centre/edge of the text relative to the part's origin, in screen orientation.
+func draw_aligned_text(text: String, aligned_pos: Vector2, size: int, col: Color, anchor := "c") -> void:
+	var font := ThemeDB.fallback_font
+	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var x := aligned_pos.x
+	if anchor == "c":
+		x -= w / 2.0
+	elif anchor == "r":
+		x -= w
+	draw_set_transform(Vector2.ZERO, -rotation, Vector2.ONE)
+	draw_string(font, Vector2(x, aligned_pos.y + size * 0.35), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+## Same, with the position given in the part's own (unrotated) coordinates.
+func draw_local_text(text: String, local_pos: Vector2, size: int, col: Color, anchor := "c") -> void:
+	draw_aligned_text(text, local_pos.rotated(rotation), size, col, anchor)
+
 func draw_name() -> void:
 	if label_name != "":
-		draw_string(ThemeDB.fallback_font, Vector2(-80.0, -half.y - 6.0), label_name,
-				HORIZONTAL_ALIGNMENT_CENTER, 160.0, 16, Color(0.85, 0.9, 1.0))
+		draw_aligned_text(label_name, Vector2(0.0, top_extent() - 12.0), 16, Color(0.85, 0.9, 1.0))
+
+## Inputs are blue arrowheads pointing into the part; outputs are orange dots.
+func draw_pin(kind: String, pos: Vector2, toward_body: Vector2) -> void:
+	if kind == "in":
+		var d := toward_body.normalized()
+		var n := d.orthogonal()
+		draw_colored_polygon(PackedVector2Array([pos + d * 8.0, pos - d * 5.0 + n * 6.0, pos - d * 5.0 - n * 6.0]), IN_COLOR)
+	else:
+		draw_circle(pos, 6.0, OUT_COLOR)
+		draw_circle(pos, 2.5, Color(0.09, 0.10, 0.12))
 
 func level_color() -> Color:
 	return Color(0.25, 0.85, 0.4) if value else Color(0.6, 0.65, 0.7)

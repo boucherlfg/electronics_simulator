@@ -440,3 +440,78 @@ func test_main_clear_grid() -> void:
 	main._clear_grid()
 	check(main._components().is_empty(), "clear removes all components")
 	main.free()
+
+# ---------- rotation ----------
+
+func _near(a: Vector2, b: Vector2) -> bool:
+	return a.distance_to(b) < 0.01
+
+func test_rotation_moves_pins() -> void:
+	var s := mk("source")
+	s.position = Vector2(100, 100)
+	check(_near(s.pin_global("out"), Vector2(140, 100)), "unrotated pin on the right")
+	s.rotate_cw()
+	check(s.quarter_turns == 1, "one quarter turn")
+	check(_near(s.pin_global("out"), Vector2(100, 140)), "after 90 degrees the pin points down")
+	s.rotate_cw()
+	check(_near(s.pin_global("out"), Vector2(60, 100)), "after 180 degrees the pin points left")
+	s.rotate_cw()
+	s.rotate_cw()
+	check(s.quarter_turns == 0 and _near(s.pin_global("out"), Vector2(140, 100)), "four turns is a no-op")
+
+func test_rotated_pins_stay_on_grid() -> void:
+	var g := mk("nand")
+	g.position = Vector2(200, 200)
+	for q in 4:
+		g.set_quarter_turns(q)
+		for name in g.pins():
+			var p: Vector2 = g.pin_global(name)
+			check(absf(p.x / 20.0 - roundf(p.x / 20.0)) < 0.001 and absf(p.y / 20.0 - roundf(p.y / 20.0)) < 0.001,
+					"pin %s on grid at rotation %d (%s)" % [name, q, p])
+
+func test_rotated_hit_testing() -> void:
+	var g := mk("nand")   # 40 wide, 60 tall
+	g.position = Vector2(0, 0)
+	check(g.hit(Vector2(0, 28)), "tall body hit below centre")
+	check(not g.hit(Vector2(28, 0)), "not hit to the side")
+	g.rotate_cw()
+	check(g.hit(Vector2(28, 0)), "after rotating the body is wide")
+	check(not g.hit(Vector2(0, 28)), "and no longer tall")
+
+func test_name_stays_above_when_rotated() -> void:
+	var g := mk("nand", "N1")
+	g.rotate_cw()   # input pins now stick out above the body (to y=-46)
+	check(g.name_hit(Vector2(0, -60)), "name clickable above the rotated part and its pins")
+	check(not g.name_hit(Vector2(0, -30)), "not on the body")
+	check(not g.name_hit(Vector2(0, -90)), "not far above")
+
+func test_rotation_does_not_change_behaviour() -> void:
+	var a := mk("source")
+	var b := mk("source")
+	var g := mk("nand")
+	var o := mk("output")
+	g.rotate_cw()
+	o.rotate_cw()
+	wire(a, "out", g, "a")
+	wire(b, "out", g, "b")
+	wire(g, "out", o, "in")
+	a.value = true
+	b.value = true
+	tick(2)
+	check(o.value == false, "rotated NAND still computes")
+
+func test_rotation_is_saved_and_restored() -> void:
+	var a := mk("source", "A")
+	var y := mk("output", "Y")
+	a.rotate_cw()
+	a.rotate_cw()
+	wire(a, "out", y, "in")
+	var comps := get_nodes_in_group("components")
+	var def := Lib.serialize(comps, wires.connections)
+	var rots: Array = def.parts.map(func(p): return p.rot)
+	check(rots.has(2) and rots.has(0), "rotation stored in the definition")
+	Lib.defs["R"] = def
+	var u := Lib.make("custom:R")
+	var inner: Array = u.parts.filter(func(n): return n.type_id == "source")
+	check(inner.size() == 1 and inner[0].quarter_turns == 2, "rotation restored inside the component")
+	u.free()

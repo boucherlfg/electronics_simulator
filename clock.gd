@@ -19,7 +19,7 @@ func _draw() -> void:
 	var r := Rect2(-half, half * 2.0)
 	draw_rect(r, Color(0.25, 0.85, 0.4) if value else Color(0.25, 0.28, 0.33))
 	draw_rect(r, col, false, 2.0)
-	draw_circle(Vector2(40, 0), 4.0, col)
+	draw_pin("out", Vector2(40, 0), Vector2(-1, 0))
 	var wave := PackedVector2Array([Vector2(-14, 8), Vector2(-14, -8), Vector2(-4, -8), Vector2(-4, 8),
 			Vector2(6, 8), Vector2(6, -8), Vector2(14, -8)])
 	draw_polyline(wave, Color.BLACK if value else Color.WHITE, 2.0)

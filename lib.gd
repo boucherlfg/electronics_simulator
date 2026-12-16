@@ -71,7 +71,7 @@ static func serialize(comps: Array, conns: Array) -> Dictionary:
 	for i in comps.size():
 		var c: Node2D = comps[i]
 		idx[c] = str(i)
-		parts.append({"id": str(i), "type": c.type_id, "name": c.label_name, "pos": [c.position.x, c.position.y]})
+		parts.append({"id": str(i), "type": c.type_id, "name": c.label_name, "pos": [c.position.x, c.position.y], "rot": c.quarter_turns})
 	var wires := []
 	for c in conns:
 		if idx.has(c.from) and idx.has(c.to):

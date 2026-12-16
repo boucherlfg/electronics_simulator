@@ -216,6 +216,7 @@ func _decompose(c: Node2D) -> void:
 			continue
 		n.label_name = p.name
 		n.position = Vector2(p.pos[0], p.pos[1]) + offset
+		n.set_quarter_turns(int(p.get("rot", 0)))
 		add_child(n)
 		by_id[p.id] = n
 	for w in def.wires:
@@ -268,6 +269,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			if c.is_in_group("components") and c.hit(mp):
 				_wires.remove_for(c)
 				c.queue_free()
+				break
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R:
+		var rp := get_global_mouse_position()
+		var rall := get_children()
+		rall.reverse()
+		for c in rall:
+			if c.is_in_group("components") and c.hit(rp):
+				c.rotate_cw()
 				break
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_E:
 		var mp := get_global_mouse_position()

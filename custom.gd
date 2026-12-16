@@ -28,6 +28,7 @@ func setup(p_name: String, p_def: Dictionary, factory: Callable) -> void:
 			continue
 		n.label_name = p.name
 		n.position = Vector2(p.pos[0], p.pos[1])
+		n.set_quarter_turns(int(p.get("rot", 0)))
 		parts.append(n)
 		by_id[p.id] = n
 		if p.type == "source":
@@ -106,7 +107,6 @@ func reset_state() -> void:
 	queue_redraw()
 
 func _draw() -> void:
-	var font := ThemeDB.fallback_font
 	var neutral := Color(0.6, 0.65, 0.7)
 	for key in _pins:
 		var pin: Dictionary = _pins[key]
@@ -115,18 +115,18 @@ func _draw() -> void:
 		var col := Color(0.25, 0.85, 0.4) if lit else neutral
 		var edge := Vector2(-half.x if inp else half.x, pin.pos.y)
 		draw_line(edge, pin.pos, col, 2.0)
-		draw_circle(pin.pos, 4.0, col)
 	var r := Rect2(-half, half * 2.0)
 	draw_rect(r, Color(0.2, 0.22, 0.3))
 	draw_rect(r, neutral, false, 2.0)
 	for key in _pins:
 		var pin: Dictionary = _pins[key]
-		var text: String = key.substr(2)
-		if pin.kind == "in":
-			draw_string(font, Vector2(-half.x + 4.0, pin.pos.y + 4.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
-		else:
-			draw_string(font, Vector2(half.x - 4.0 - half.x * 2.0, pin.pos.y + 4.0), text,
-					HORIZONTAL_ALIGNMENT_RIGHT, half.x * 2.0, 11, Color.WHITE)
-	draw_string(font, Vector2(-half.x, half.y - 3.0), def_name, HORIZONTAL_ALIGNMENT_CENTER, half.x * 2.0, 10,
-			Color(0.6, 0.7, 0.9))
+		var inp: bool = pin.kind == "in"
+		var toward := Vector2(1, 0) if inp else Vector2(-1, 0)
+		draw_pin(pin.kind, pin.pos, toward)
+		# label just inside the body, anchored away from the nearest edge as seen on screen
+		var inward := toward.rotated(rotation)
+		var anchor := "l" if inward.x > 0.5 else ("r" if inward.x < -0.5 else "c")
+		var at: Vector2 = Vector2(pin.pos.x + toward.x * 14.0, pin.pos.y)
+		draw_local_text(key.substr(2), at, 11, Color.WHITE, anchor)
+	draw_local_text(def_name, Vector2(0, half.y - 8.0), 10, Color(0.6, 0.7, 0.9))
 	draw_name()

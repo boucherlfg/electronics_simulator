@@ -35,9 +35,8 @@ func _draw() -> void:
 	draw_polyline(closed, col, 2.0)
 	draw_circle(Vector2(R + 4.0, 0), 4.0, Color(0.09, 0.10, 0.12))
 	draw_arc(Vector2(R + 4.0, 0), 4.0, 0, TAU, 12, col, 2.0)
-	draw_circle(Vector2(-40, -20), 4.0, neutral)
-	draw_circle(Vector2(-40, 20), 4.0, neutral)
-	draw_circle(Vector2(40, 0), 4.0, col)
-	draw_string(ThemeDB.fallback_font, Vector2(-20, 5), "NAND", HORIZONTAL_ALIGNMENT_CENTER, 36, 11,
-			Color.BLACK if value else Color.WHITE)
+	draw_pin("in", Vector2(-40, -20), Vector2(1, 0))
+	draw_pin("in", Vector2(-40, 20), Vector2(1, 0))
+	draw_pin("out", Vector2(40, 0), Vector2(-1, 0))
+	draw_local_text("NAND", Vector2(-2, 0), 11, Color.BLACK if value else Color.WHITE)
 	draw_name()
