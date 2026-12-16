@@ -17,14 +17,20 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    container:
-      image: barichello/godot-ci:4.3
+    env:
+      GODOT_VERSION: "4.3-stable"
     steps:
       - uses: actions/checkout@v4
-      - name: Install export templates
+      - name: Install Godot and web export templates
         run: |
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}"
+          curl -fsSL --retry 5 -o godot.zip "$base/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fsSL --retry 5 -o templates.tpz "$base/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -q godot.zip
+          sudo mv Godot_v${GODOT_VERSION}_linux.x86_64 /usr/local/bin/godot
           mkdir -p ~/.local/share/godot/export_templates
-          mv /root/.local/share/godot/export_templates/4.3.stable ~/.local/share/godot/export_templates/4.3.stable
+          unzip -q templates.tpz
+          mv templates ~/.local/share/godot/export_templates/4.3.stable
       - name: Import project and export for web
         run: |
           mkdir -p build/web
