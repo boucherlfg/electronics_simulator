@@ -20,4 +20,4 @@ offset_left = 10.0
 offset_top = 8.0
 offset_right = 600.0
 offset_bottom = 60.0
-text = "Time: gates take 1 tick to react (Pause/Step/speed at bottom-left), so feedback loops such as NAND latches hold state.\nClick a name to rename it. Drag from a pin to another pin to wire; hover a wire + Delete removes it.\nWheel: zoom   Middle or right drag / WASD: pan   Home: reset"
+text = "Delete: remove the part (or wire) under the mouse; dropping a part on the palette also deletes it.\nTime: gates take 1 tick to react (Pause/Step/speed at bottom-left), so feedback loops such as NAND latches hold state.\nClick a name to rename it. Drag from a pin to another pin to wire; hover a wire + Delete removes it.\nWheel: zoom   Middle or right drag / WASD: pan   Home: reset"

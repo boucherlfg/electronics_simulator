@@ -50,6 +50,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo \
 			and (event.keycode == KEY_DELETE or event.keycode == KEY_BACKSPACE) \
 			and _hover >= 0 and _hover < connections.size():
+		var mp := get_global_mouse_position()
+		for comp in get_tree().get_nodes_in_group("components"):
+			if comp.hit(mp):
+				return   # the component under the mouse gets deleted instead
 		connections.remove_at(_hover)
 		_hover = -1
 

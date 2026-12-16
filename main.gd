@@ -185,6 +185,16 @@ func _over_palette() -> bool:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		_finish_rename(false)
+	if event is InputEventKey and event.pressed and not event.echo \
+			and (event.keycode == KEY_DELETE or event.keycode == KEY_BACKSPACE):
+		var mp := get_global_mouse_position()
+		var all := get_children()
+		all.reverse()
+		for c in all:
+			if c.is_in_group("components") and c.hit(mp):
+				_wires.remove_for(c)
+				c.queue_free()
+				break
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var wp := get_global_mouse_position()
 		# topmost = last added
