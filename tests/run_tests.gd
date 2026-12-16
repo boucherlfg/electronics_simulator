@@ -515,3 +515,133 @@ func test_rotation_is_saved_and_restored() -> void:
 	var inner: Array = u.parts.filter(func(n): return n.type_id == "source")
 	check(inner.size() == 1 and inner[0].quarter_turns == 2, "rotation restored inside the component")
 	u.free()
+
+# ---------- compressed components ----------
+
+## A chain of n NANDs wired as inverters: A -> NOT -> ... -> Y
+func _build_chain_def(def_name: String, n: int, compressed: bool) -> void:
+	var a := mk("source", "A")
+	a.position = Vector2(0, 0)
+	var prev: Node2D = a
+	var prev_pin := "out"
+	for i in n:
+		var g := mk("nand", "G%d" % i)
+		g.position = Vector2(100 * (i + 1), 0)
+		wire(prev, prev_pin, g, "a")
+		wire(prev, prev_pin, g, "b")
+		prev = g
+		prev_pin = "out"
+	var y := mk("output", "Y")
+	y.position = Vector2(100 * (n + 2), 0)
+	wire(prev, prev_pin, y, "in")
+	Lib.defs[def_name] = Lib.serialize(get_nodes_in_group("components"), wires.connections, compressed)
+	for c in get_nodes_in_group("components"):
+		c.free()
+	wires.connections = []
+
+func _use_chain(def_name: String) -> Dictionary:
+	var src := mk("source")
+	var u := mk("custom:" + def_name)
+	var o := mk("output")
+	wire(src, "out", u, "i_A")
+	wire(u, "o_Y", o, "in")
+	return {"src": src, "u": u, "o": o}
+
+func test_uncompressed_chain_takes_depth_ticks() -> void:
+	_build_chain_def("C5", 5, false)
+	var c := _use_chain("C5")
+	tick(8)
+	check(c.o.value == true, "settled: NOT^5(0) = 1")
+	c.src.value = true
+	tick(1)
+	check(c.o.value == true, "after 1 tick output has not changed yet")
+	tick(6)
+	check(c.o.value == false, "after enough ticks NOT^5(1) = 0")
+
+func test_compressed_chain_reacts_in_one_tick() -> void:
+	_build_chain_def("C5", 5, true)
+	var c := _use_chain("C5")
+	tick(1)
+	check(c.o.value == true, "NOT^5(0) = 1 after a single tick")
+	c.src.value = true
+	tick(1)
+	check(c.o.value == false, "NOT^5(1) = 0 after a single tick")
+	c.src.value = false
+	tick(1)
+	check(c.o.value == true, "and back, again in one tick")
+
+func test_compressed_flag_is_saved_and_shown() -> void:
+	_build_chain_def("C3", 3, true)
+	check(Lib.defs["C3"].compressed == true, "flag stored in the definition")
+	var u := mk("custom:C3")
+	check(u.compressed == true, "instance picks it up")
+	Lib.save_defs()
+	Lib.defs = {}
+	Lib.load_defs()
+	check(Lib.defs["C3"].compressed == true, "flag survives save/load")
+
+func test_compressed_latch_keeps_state() -> void:
+	var s := mk("source", "S")
+	var r := mk("source", "R")
+	var q := mk("nand", "Q")
+	var qn := mk("nand", "Qn")
+	var oq := mk("output", "Q")
+	s.position = Vector2(0, 0)
+	r.position = Vector2(0, 100)
+	q.position = Vector2(100, 0)
+	qn.position = Vector2(100, 100)
+	oq.position = Vector2(200, 0)
+	wire(s, "out", q, "a")
+	wire(qn, "out", q, "b")
+	wire(r, "out", qn, "a")
+	wire(q, "out", qn, "b")
+	wire(q, "out", oq, "in")
+	Lib.defs["LATCH"] = Lib.serialize(get_nodes_in_group("components"), wires.connections, true)
+	for c in get_nodes_in_group("components"):
+		c.free()
+	wires.connections = []
+	var ss := mk("source")
+	var rr := mk("source")
+	var u := mk("custom:LATCH")
+	var o := mk("output")
+	wire(ss, "out", u, "i_S")
+	wire(rr, "out", u, "i_R")
+	wire(u, "o_Q", o, "in")
+	ss.value = true
+	rr.value = true
+	ss.value = false   # set (active low)
+	tick(1)
+	check(o.value == true, "set in one tick")
+	ss.value = true
+	tick(2)
+	check(o.value == true, "holds after release")
+	rr.value = false   # reset
+	tick(1)
+	check(o.value == false, "reset in one tick")
+	rr.value = true
+	tick(2)
+	check(o.value == false, "holds the reset")
+
+func test_compressed_oscillator_terminates() -> void:
+	# NAND with its output fed back to both inputs oscillates forever; must not hang
+	var a := mk("source", "A")
+	var g := mk("nand", "G")
+	var y := mk("output", "Y")
+	g.position = Vector2(100, 0)
+	y.position = Vector2(200, 0)
+	wire(a, "out", g, "a")
+	wire(g, "out", g, "b")   # rejected (same part) - use two gates instead
+	var g2 := mk("nand", "G2")
+	g2.position = Vector2(100, 100)
+	wire(g, "out", g2, "a")
+	wire(g, "out", g2, "b")
+	wire(g2, "out", g, "b")
+	wire(g2, "out", y, "in")
+	Lib.defs["OSC"] = Lib.serialize(get_nodes_in_group("components"), wires.connections, true)
+	for c in get_nodes_in_group("components"):
+		c.free()
+	wires.connections = []
+	var u := mk("custom:OSC")
+	tick(3)
+	check(true, "compressed ring oscillator returned")
+	u.free()

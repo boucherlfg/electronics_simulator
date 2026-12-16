@@ -5,6 +5,8 @@ extends "res://component.gd"
 const PREFIX := "U"
 
 var def_name := ""
+var compressed := false          # settle completely within a single outer tick
+var last_changed := false        # did anything inside change on the last evaluation?
 var def := {}                    # the saved definition this instance was built from
 var parts: Array = []            # internal components (never added to the scene tree)
 var conns: Array = []            # internal wires: {from, fp, to, tp}
@@ -18,6 +20,7 @@ var _last_ins := {}
 func setup(p_name: String, p_def: Dictionary, factory: Callable) -> void:
 	def_name = p_name
 	def = p_def
+	compressed = bool(p_def.get("compressed", false))
 	ticked = true
 	var by_id := {}
 	var ins: Array = []
@@ -85,6 +88,20 @@ func next_value(ins: Dictionary, tick: int) -> bool:
 	_last_ins = ins
 	for key in _in_nodes:
 		_in_nodes[key].value = ins.get(key, false)
+	last_changed = _substep(tick)
+	if compressed:
+		# run the inner circuit until it stops changing (capped, so oscillators can't hang)
+		var cap := parts.size() * 2 + 4
+		while last_changed and cap > 0:
+			cap -= 1
+			if not _substep(tick):
+				break
+	queue_redraw()
+	return _out_nodes[_out_keys[0]].value if not _out_keys.is_empty() else false
+
+## One inner tick. Returns true if anything inside changed.
+func _substep(tick: int) -> bool:
+	var changed := false
 	var snapshot := {}
 	for n in parts:
 		if n.ticked:
@@ -93,12 +110,16 @@ func next_value(ins: Dictionary, tick: int) -> bool:
 	for n in snapshot:
 		next[n] = n.next_value(snapshot[n], tick)
 	for n in next:
+		if n.value != next[n] or n.get("last_changed") == true:
+			changed = true
 		n.value = next[n]
 	for n in parts:
 		if not n.ticked:
-			n.value = n.next_value(_ins_of(n), tick)
-	queue_redraw()
-	return _out_nodes[_out_keys[0]].value if not _out_keys.is_empty() else false
+			var v: bool = n.next_value(_ins_of(n), tick)
+			if v != n.value:
+				changed = true
+			n.value = v
+	return changed
 
 func reset_state() -> void:
 	for n in parts:
@@ -128,5 +149,5 @@ func _draw() -> void:
 		var anchor := "l" if inward.x > 0.5 else ("r" if inward.x < -0.5 else "c")
 		var at: Vector2 = Vector2(pin.pos.x + toward.x * 14.0, pin.pos.y)
 		draw_local_text(key.substr(2), at, 11, Color.WHITE, anchor)
-	draw_local_text(def_name, Vector2(0, half.y - 8.0), 10, Color(0.6, 0.7, 0.9))
+	draw_local_text(def_name + (" [1t]" if compressed else ""), Vector2(0, half.y - 8.0), 10, Color(0.6, 0.7, 0.9))
 	draw_name()

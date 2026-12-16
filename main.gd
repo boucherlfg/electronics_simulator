@@ -391,6 +391,9 @@ func _build_save_dialog() -> void:
 	name_edit.placeholder_text = "Component name"
 	name_edit.custom_minimum_size = Vector2(260, 0)
 	col.add_child(name_edit)
+	var compress := CheckBox.new()
+	compress.text = "Compress: react within a single tick (hides inner delays)"
+	col.add_child(compress)
 	var msg := Label.new()
 	msg.add_theme_color_override("font_color", Color(1, 0.4, 0.4))
 	col.add_child(msg)
@@ -411,10 +414,11 @@ func _build_save_dialog() -> void:
 		if err != "":
 			msg.text = err
 			return
-		Lib.defs[def_name] = Lib.serialize(comps, _wires.connections)
+		Lib.defs[def_name] = Lib.serialize(comps, _wires.connections, compress.button_pressed)
 		Lib.save_defs()
 		_add_palette_button("%s (drag me)" % def_name, "custom:" + def_name)
 		name_edit.text = ""
+		compress.button_pressed = false
 		msg.text = ""
 		center.visible = false
 	ok.pressed.connect(do_save)
