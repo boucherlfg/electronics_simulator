@@ -5,6 +5,7 @@ extends "res://component.gd"
 const PREFIX := "U"
 
 var def_name := ""
+var def := {}                    # the saved definition this instance was built from
 var parts: Array = []            # internal components (never added to the scene tree)
 var conns: Array = []            # internal wires: {from, fp, to, tp}
 var _in_nodes := {}              # pin key -> internal Source
@@ -14,8 +15,9 @@ var _in_keys: Array = []
 var _out_keys: Array = []
 var _last_ins := {}
 
-func setup(p_name: String, def: Dictionary, factory: Callable) -> void:
+func setup(p_name: String, p_def: Dictionary, factory: Callable) -> void:
 	def_name = p_name
+	def = p_def
 	ticked = true
 	var by_id := {}
 	var ins: Array = []

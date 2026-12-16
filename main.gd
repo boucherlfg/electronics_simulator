@@ -163,7 +163,62 @@ func _add_palette_button(text: String, type: String) -> void:
 	b.text = text
 	_style_button(b)
 	b.button_down.connect(_on_palette_down.bind(type))
-	_palette_box.add_child(b)
+	if not type.begins_with("custom:"):
+		_palette_box.add_child(b)
+		return
+	var row := HBoxContainer.new()
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(b)
+	var x := Button.new()
+	x.text = "x"
+	x.tooltip_text = "Remove from the component list"
+	x.focus_mode = Control.FOCUS_NONE
+	_style_button(x)
+	x.pressed.connect(func():
+		var err := Lib.remove_def(type.substr(7))
+		if err != "":
+			_toast(err)
+		else:
+			row.queue_free())
+	row.add_child(x)
+	_palette_box.add_child(row)
+
+func _toast(text: String) -> void:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_color_override("font_color", Color(1, 0.5, 0.5))
+	$UI.add_child(l)
+	l.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	l.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	l.offset_top = -80.0
+	get_tree().create_timer(4.0).timeout.connect(l.queue_free)
+
+## Replace a saved component on the grid by the circuit it was built from.
+## Wires that were attached to its pins are dropped.
+func _decompose(c: Node2D) -> void:
+	var def: Dictionary = c.def
+	if def.is_empty():
+		return
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for p in def.parts:
+		lo = Vector2(minf(lo.x, p.pos[0]), minf(lo.y, p.pos[1]))
+		hi = Vector2(maxf(hi.x, p.pos[0]), maxf(hi.y, p.pos[1]))
+	var offset := _snap(c.position - (lo + hi) / 2.0)
+	_wires.remove_for(c)
+	c.queue_free()
+	var by_id := {}
+	for p in def.parts:
+		var n := Lib.make(p.type)
+		if n == null:
+			continue
+		n.label_name = p.name
+		n.position = Vector2(p.pos[0], p.pos[1]) + offset
+		add_child(n)
+		by_id[p.id] = n
+	for w in def.wires:
+		if by_id.has(w[0]) and by_id.has(w[2]):
+			_wires.connections.append({"from": by_id[w[0]], "fp": w[1], "to": by_id[w[2]], "tp": w[3]})
 
 ## Topmost pin under a world position: {comp, pin} or {}.
 func _pin_at(wp: Vector2) -> Dictionary:
@@ -211,6 +266,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			if c.is_in_group("components") and c.hit(mp):
 				_wires.remove_for(c)
 				c.queue_free()
+				break
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_E:
+		var mp := get_global_mouse_position()
+		var all := get_children()
+		all.reverse()
+		for c in all:
+			if c.is_in_group("components") and c.hit(mp):
+				if c.type_id.begins_with("custom:"):
+					_decompose(c)
 				break
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var wp := get_global_mouse_position()

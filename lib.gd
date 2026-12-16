@@ -77,3 +77,16 @@ static func serialize(comps: Array, conns: Array) -> Dictionary:
 		if idx.has(c.from) and idx.has(c.to):
 			wires.append([idx[c.from], c.fp, idx[c.to], c.tp])
 	return {"parts": parts, "wires": wires}
+
+## Removes a saved component from the list. Returns an error message, or "" on success.
+## Instances already on the grid keep working.
+static func remove_def(def_name: String) -> String:
+	for other in defs:
+		if other == def_name:
+			continue
+		for p in defs[other].parts:
+			if p.type == "custom:" + def_name:
+				return "'%s' is used inside '%s'; remove that first." % [def_name, other]
+	defs.erase(def_name)
+	save_defs()
+	return ""
