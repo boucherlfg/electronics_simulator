@@ -1,0 +1,130 @@
+extends "res://component.gd"
+## A saved circuit used as a component. Source parts of the saved circuit become
+## input pins, Output parts become output pins; the rest runs inside, tick by tick.
+
+const PREFIX := "U"
+
+var def_name := ""
+var parts: Array = []            # internal components (never added to the scene tree)
+var conns: Array = []            # internal wires: {from, fp, to, tp}
+var _in_nodes := {}              # pin key -> internal Source
+var _out_nodes := {}             # pin key -> internal Output
+var _pins := {}
+var _in_keys: Array = []
+var _out_keys: Array = []
+var _last_ins := {}
+
+func setup(p_name: String, def: Dictionary, factory: Callable) -> void:
+	def_name = p_name
+	ticked = true
+	var by_id := {}
+	var ins: Array = []
+	var outs: Array = []
+	for p in def.parts:
+		var n: Node2D = factory.call(p.type)
+		if n == null:
+			continue
+		n.label_name = p.name
+		n.position = Vector2(p.pos[0], p.pos[1])
+		parts.append(n)
+		by_id[p.id] = n
+		if p.type == "source":
+			ins.append(n)
+		elif p.type == "output":
+			outs.append(n)
+	var by_pos := func(a, b): return a.position.y < b.position.y or (a.position.y == b.position.y and a.position.x < b.position.x)
+	ins.sort_custom(by_pos)
+	outs.sort_custom(by_pos)
+	for w in def.wires:
+		if by_id.has(w[0]) and by_id.has(w[2]):
+			conns.append({"from": by_id[w[0]], "fp": w[1], "to": by_id[w[2]], "tp": w[3]})
+
+	var font := ThemeDB.fallback_font
+	var max_in := 0.0
+	var max_out := 0.0
+	for n in ins:
+		max_in = maxf(max_in, font.get_string_size(n.label_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x)
+	for n in outs:
+		max_out = maxf(max_out, font.get_string_size(n.label_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x)
+	var hx := maxf(40.0, ceilf((max_in + max_out + 24.0) / 2.0 / 20.0) * 20.0)
+	half = Vector2(hx, maxi(maxi(ins.size(), outs.size()), 1) * 20.0)
+	for i in ins.size():
+		var key := "i_" + ins[i].label_name
+		_in_nodes[key] = ins[i]
+		_in_keys.append(key)
+		_pins[key] = {"kind": "in", "pos": Vector2(-(hx + 20.0), (i - (ins.size() - 1) / 2.0) * 40.0)}
+	for i in outs.size():
+		var key := "o_" + outs[i].label_name
+		_out_nodes[key] = outs[i]
+		_out_keys.append(key)
+		_pins[key] = {"kind": "out", "pos": Vector2(hx + 20.0, (i - (outs.size() - 1) / 2.0) * 40.0)}
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		for n in parts:
+			if is_instance_valid(n):
+				n.free()
+
+func pins() -> Dictionary:
+	return _pins
+
+func out_value(pin: String) -> bool:
+	return _out_nodes[pin].value if _out_nodes.has(pin) else false
+
+func _ins_of(comp: Node2D) -> Dictionary:
+	var ins := {}
+	for c in conns:
+		if c.to == comp:
+			ins[c.tp] = c.from.out_value(c.fp)
+	return ins
+
+func next_value(ins: Dictionary, tick: int) -> bool:
+	_last_ins = ins
+	for key in _in_nodes:
+		_in_nodes[key].value = ins.get(key, false)
+	var snapshot := {}
+	for n in parts:
+		if n.ticked:
+			snapshot[n] = _ins_of(n)
+	var next := {}
+	for n in snapshot:
+		next[n] = n.next_value(snapshot[n], tick)
+	for n in next:
+		n.value = next[n]
+	for n in parts:
+		if not n.ticked:
+			n.value = n.next_value(_ins_of(n), tick)
+	queue_redraw()
+	return _out_nodes[_out_keys[0]].value if not _out_keys.is_empty() else false
+
+func reset_state() -> void:
+	for n in parts:
+		n.reset_state()
+	value = false
+	queue_redraw()
+
+func _draw() -> void:
+	var font := ThemeDB.fallback_font
+	var neutral := Color(0.6, 0.65, 0.7)
+	for key in _pins:
+		var pin: Dictionary = _pins[key]
+		var inp: bool = pin.kind == "in"
+		var lit: bool = _last_ins.get(key, false) if inp else out_value(key)
+		var col := Color(0.25, 0.85, 0.4) if lit else neutral
+		var edge := Vector2(-half.x if inp else half.x, pin.pos.y)
+		draw_line(edge, pin.pos, col, 2.0)
+		draw_circle(pin.pos, 4.0, col)
+	var r := Rect2(-half, half * 2.0)
+	draw_rect(r, Color(0.2, 0.22, 0.3))
+	draw_rect(r, neutral, false, 2.0)
+	for key in _pins:
+		var pin: Dictionary = _pins[key]
+		var text: String = key.substr(2)
+		if pin.kind == "in":
+			draw_string(font, Vector2(-half.x + 4.0, pin.pos.y + 4.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
+		else:
+			draw_string(font, Vector2(half.x - 4.0 - half.x * 2.0, pin.pos.y + 4.0), text,
+					HORIZONTAL_ALIGNMENT_RIGHT, half.x * 2.0, 11, Color.WHITE)
+	draw_string(font, Vector2(-half.x, half.y - 3.0), def_name, HORIZONTAL_ALIGNMENT_CENTER, half.x * 2.0, 10,
+			Color(0.6, 0.7, 0.9))
+	draw_name()

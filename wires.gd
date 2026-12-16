@@ -61,10 +61,13 @@ func _unhandled_input(event: InputEvent) -> void:
 ## the levels from the previous tick, then all of them switch together.
 func step() -> void:
 	tick += 1
-	var next := {}
+	var snapshot := {}
 	for comp in get_tree().get_nodes_in_group("components"):
 		if comp.ticked:
-			next[comp] = comp.next_value(_inputs_of(comp), tick)
+			snapshot[comp] = _inputs_of(comp)   # read everything before anything changes
+	var next := {}
+	for comp in snapshot:
+		next[comp] = comp.next_value(snapshot[comp], tick)
 	for comp in next:
 		if comp.value != next[comp]:
 			comp.value = next[comp]
@@ -74,14 +77,13 @@ func reset_sim() -> void:
 	tick = 0
 	for comp in get_tree().get_nodes_in_group("components"):
 		if comp.ticked:
-			comp.value = false
-			comp.queue_redraw()
+			comp.reset_state()
 
 func _inputs_of(comp: Node2D) -> Dictionary:
 	var ins := {}
 	for c in connections:
 		if c.to == comp:
-			ins[c.tp] = c.from.value
+			ins[c.tp] = c.from.out_value(c.fp)
 	return ins
 
 ## Parts without delay (output pins) just follow their inputs.
@@ -117,7 +119,7 @@ func _process(_delta: float) -> void:
 func _draw() -> void:
 	for i in connections.size():
 		var c: Dictionary = connections[i]
-		var col := Color(0.25, 0.85, 0.4) if c.from.value else Color(0.6, 0.65, 0.7)
+		var col := Color(0.25, 0.85, 0.4) if c.from.out_value(c.fp) else Color(0.6, 0.65, 0.7)
 		if i == _hover:
 			col = Color(1, 0.4, 0.4)
 		draw_polyline(_wire_points(c), col, 2.0)

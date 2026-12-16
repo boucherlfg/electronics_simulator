@@ -1,13 +1,12 @@
 extends Node2D
 
-const SourceScript := preload("res://source.gd")
-const OutputScript := preload("res://output.gd")
-const NandScript := preload("res://nand.gd")
-const ClockScript := preload("res://clock.gd")
+const Lib := preload("res://lib.gd")
 const CELL := 20.0
 const CLICK_SLOP := 4.0   # screen px of movement still counted as a click
 
 var _palette: Control
+var _palette_box: VBoxContainer
+var _save_dialog: PanelContainer
 var _wires: Node2D
 var _sim_refresh: Callable
 const PIN_RADIUS := 10.0
@@ -24,21 +23,25 @@ func _ready() -> void:
 	_wires = Node2D.new()
 	_wires.set_script(preload("res://wires.gd"))
 	add_child(_wires)
+	Lib.load_defs()
 	_build_palette()
 	_build_info()
 	_build_sim_bar()
+	_build_save_dialog()
 
 func _build_palette() -> void:
 	var panel := PanelContainer.new()
 	panel.position = Vector2(10, 10)
 	$UI.add_child(panel)
 	_palette = panel
-	var box := VBoxContainer.new()
-	panel.add_child(box)
-	_add_palette_button(box, "Digital source (drag me)", SourceScript)
-	_add_palette_button(box, "Output pin (drag me)", OutputScript)
-	_add_palette_button(box, "NAND gate (drag me)", NandScript)
-	_add_palette_button(box, "Clock (drag me)", ClockScript)
+	_palette_box = VBoxContainer.new()
+	panel.add_child(_palette_box)
+	_add_palette_button("Digital source (drag me)", "source")
+	_add_palette_button("Output pin (drag me)", "output")
+	_add_palette_button("NAND gate (drag me)", "nand")
+	_add_palette_button("Clock (drag me)", "clock")
+	for def_name in Lib.defs:
+		_add_palette_button("%s (drag me)" % def_name, "custom:" + def_name)
 
 func _style_button(b: Button) -> void:
 	for state in ["normal", "hover", "pressed", "focus"]:
@@ -107,6 +110,19 @@ func _build_sim_bar() -> void:
 	_style_button(reset)
 	row.add_child(reset)
 
+	var save := Button.new()
+	save.text = "Save as component"
+	save.focus_mode = Control.FOCUS_NONE
+	_style_button(save)
+	row.add_child(save)
+	var clear := Button.new()
+	clear.text = "Clear"
+	clear.focus_mode = Control.FOCUS_NONE
+	_style_button(clear)
+	row.add_child(clear)
+	save.pressed.connect(func(): _save_dialog.visible = true)
+	clear.pressed.connect(_clear_grid)
+
 	var speed := HSlider.new()
 	speed.min_value = 0.5
 	speed.max_value = 30.0
@@ -142,12 +158,12 @@ func _process(_delta: float) -> void:
 	if _sim_refresh.is_valid():
 		_sim_refresh.call()
 
-func _add_palette_button(box: Control, text: String, script: Script) -> void:
+func _add_palette_button(text: String, type: String) -> void:
 	var b := Button.new()
 	b.text = text
 	_style_button(b)
-	b.button_down.connect(_on_palette_down.bind(script))
-	box.add_child(b)
+	b.button_down.connect(_on_palette_down.bind(type))
+	_palette_box.add_child(b)
 
 ## Topmost pin under a world position: {comp, pin} or {}.
 func _pin_at(wp: Vector2) -> Dictionary:
@@ -163,12 +179,13 @@ func _pin_at(wp: Vector2) -> Dictionary:
 func _snap(p: Vector2) -> Vector2:
 	return (p / CELL).round() * CELL
 
-func _on_palette_down(script: Script) -> void:
-	var s := Node2D.new()
-	s.set_script(script)
+func _on_palette_down(type: String) -> void:
+	var s := Lib.make(type)
+	if s == null:
+		return
 	add_child(s)
-	_counters[script] = _counters.get(script, 0) + 1
-	s.label_name = "%s%d" % [script.PREFIX, _counters[script]]
+	_counters[type] = _counters.get(type, 0) + 1
+	s.label_name = "%s%d" % [Lib.prefix(type), _counters[type]]
 	s.position = _snap(get_global_mouse_position())
 	_begin_drag(s, Vector2.ZERO, true)
 
@@ -263,3 +280,61 @@ func _finish_rename(apply: bool) -> void:
 		_editing.label_name = e.text
 	_editing = null
 	e.queue_free()
+
+func _components() -> Array:
+	return get_children().filter(func(c): return c.is_in_group("components") and not c.is_queued_for_deletion())
+
+func _clear_grid() -> void:
+	for c in _components():
+		c.queue_free()
+	_wires.connections = []
+	_wires.reset_sim()
+
+func _build_save_dialog() -> void:
+	var panel := PanelContainer.new()
+	panel.visible = false
+	$UI.add_child(panel)
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_save_dialog = panel
+	var col := VBoxContainer.new()
+	panel.add_child(col)
+	var title := Label.new()
+	title.text = "Save the current circuit as a component.\nSources become inputs, output pins become outputs."
+	col.add_child(title)
+	var name_edit := LineEdit.new()
+	name_edit.placeholder_text = "Component name"
+	name_edit.custom_minimum_size = Vector2(260, 0)
+	col.add_child(name_edit)
+	var msg := Label.new()
+	msg.add_theme_color_override("font_color", Color(1, 0.4, 0.4))
+	col.add_child(msg)
+	var row := HBoxContainer.new()
+	col.add_child(row)
+	var ok := Button.new()
+	ok.text = "Save"
+	_style_button(ok)
+	row.add_child(ok)
+	var cancel := Button.new()
+	cancel.text = "Cancel"
+	_style_button(cancel)
+	row.add_child(cancel)
+	var do_save := func():
+		var def_name := name_edit.text.strip_edges()
+		var comps := _components()
+		var err := Lib.validate(comps, def_name)
+		if err != "":
+			msg.text = err
+			return
+		Lib.defs[def_name] = Lib.serialize(comps, _wires.connections)
+		Lib.save_defs()
+		_add_palette_button("%s (drag me)" % def_name, "custom:" + def_name)
+		name_edit.text = ""
+		msg.text = ""
+		panel.visible = false
+	ok.pressed.connect(do_save)
+	name_edit.text_submitted.connect(func(_t): do_save.call())
+	cancel.pressed.connect(func():
+		msg.text = ""
+		panel.visible = false)

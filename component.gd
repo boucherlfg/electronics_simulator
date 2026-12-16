@@ -3,6 +3,7 @@ extends Node2D
 ## A component has a single output level, `value`.
 
 var value := false
+var type_id := ""   # e.g. "nand" or "custom:<name>"
 var half := Vector2(20.0, 20.0)   # half-size of the body (world units)
 var label_name := "":
 	set(v):
@@ -22,6 +23,14 @@ var ticked := false
 ## Next output level given input levels (pin name -> bool) and the tick number.
 func next_value(_ins: Dictionary, _tick: int) -> bool:
 	return value
+
+## Level on one of this part's output pins.
+func out_value(_pin: String) -> bool:
+	return value
+
+func reset_state() -> void:
+	value = false
+	queue_redraw()
 
 func pin_global(pin_name: String) -> Vector2:
 	return to_global(pins()[pin_name].pos)
