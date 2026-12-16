@@ -65,7 +65,7 @@ static func validate(comps: Array, def_name: String) -> String:
 		return "Add at least one output pin."
 	return ""
 
-static func serialize(comps: Array, conns: Array, compressed := false) -> Dictionary:
+static func serialize(comps: Array, conns: Array) -> Dictionary:
 	var idx := {}
 	var parts := []
 	for i in comps.size():
@@ -76,7 +76,7 @@ static func serialize(comps: Array, conns: Array, compressed := false) -> Dictio
 	for c in conns:
 		if idx.has(c.from) and idx.has(c.to):
 			wires.append([idx[c.from], c.fp, idx[c.to], c.tp])
-	return {"parts": parts, "wires": wires, "compressed": compressed}
+	return {"parts": parts, "wires": wires}
 
 ## Removes a saved component from the list. Returns an error message, or "" on success.
 ## Instances already on the grid keep working.

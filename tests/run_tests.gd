@@ -516,10 +516,10 @@ func test_rotation_is_saved_and_restored() -> void:
 	check(inner.size() == 1 and inner[0].quarter_turns == 2, "rotation restored inside the component")
 	u.free()
 
-# ---------- compressed components ----------
+# ---------- saved components settle in one tick ----------
 
 ## A chain of n NANDs wired as inverters: A -> NOT -> ... -> Y
-func _build_chain_def(def_name: String, n: int, compressed: bool) -> void:
+func _build_chain_def(def_name: String, n: int) -> void:
 	var a := mk("source", "A")
 	a.position = Vector2(0, 0)
 	var prev: Node2D = a
@@ -534,7 +534,7 @@ func _build_chain_def(def_name: String, n: int, compressed: bool) -> void:
 	var y := mk("output", "Y")
 	y.position = Vector2(100 * (n + 2), 0)
 	wire(prev, prev_pin, y, "in")
-	Lib.defs[def_name] = Lib.serialize(get_nodes_in_group("components"), wires.connections, compressed)
+	Lib.defs[def_name] = Lib.serialize(get_nodes_in_group("components"), wires.connections)
 	for c in get_nodes_in_group("components"):
 		c.free()
 	wires.connections = []
@@ -547,19 +547,8 @@ func _use_chain(def_name: String) -> Dictionary:
 	wire(u, "o_Y", o, "in")
 	return {"src": src, "u": u, "o": o}
 
-func test_uncompressed_chain_takes_depth_ticks() -> void:
-	_build_chain_def("C5", 5, false)
-	var c := _use_chain("C5")
-	tick(8)
-	check(c.o.value == true, "settled: NOT^5(0) = 1")
-	c.src.value = true
-	tick(1)
-	check(c.o.value == true, "after 1 tick output has not changed yet")
-	tick(6)
-	check(c.o.value == false, "after enough ticks NOT^5(1) = 0")
-
-func test_compressed_chain_reacts_in_one_tick() -> void:
-	_build_chain_def("C5", 5, true)
+func test_saved_component_reacts_in_one_tick() -> void:
+	_build_chain_def("C5", 5)
 	var c := _use_chain("C5")
 	tick(1)
 	check(c.o.value == true, "NOT^5(0) = 1 after a single tick")
@@ -570,17 +559,7 @@ func test_compressed_chain_reacts_in_one_tick() -> void:
 	tick(1)
 	check(c.o.value == true, "and back, again in one tick")
 
-func test_compressed_flag_is_saved_and_shown() -> void:
-	_build_chain_def("C3", 3, true)
-	check(Lib.defs["C3"].compressed == true, "flag stored in the definition")
-	var u := mk("custom:C3")
-	check(u.compressed == true, "instance picks it up")
-	Lib.save_defs()
-	Lib.defs = {}
-	Lib.load_defs()
-	check(Lib.defs["C3"].compressed == true, "flag survives save/load")
-
-func test_compressed_latch_keeps_state() -> void:
+func test_saved_latch_keeps_state_in_one_tick() -> void:
 	var s := mk("source", "S")
 	var r := mk("source", "R")
 	var q := mk("nand", "Q")
@@ -596,7 +575,7 @@ func test_compressed_latch_keeps_state() -> void:
 	wire(r, "out", qn, "a")
 	wire(q, "out", qn, "b")
 	wire(q, "out", oq, "in")
-	Lib.defs["LATCH"] = Lib.serialize(get_nodes_in_group("components"), wires.connections, true)
+	Lib.defs["LATCH"] = Lib.serialize(get_nodes_in_group("components"), wires.connections)
 	for c in get_nodes_in_group("components"):
 		c.free()
 	wires.connections = []
@@ -622,7 +601,7 @@ func test_compressed_latch_keeps_state() -> void:
 	tick(2)
 	check(o.value == false, "holds the reset")
 
-func test_compressed_oscillator_terminates() -> void:
+func test_saved_oscillator_terminates() -> void:
 	# NAND with its output fed back to both inputs oscillates forever; must not hang
 	var a := mk("source", "A")
 	var g := mk("nand", "G")
@@ -637,11 +616,38 @@ func test_compressed_oscillator_terminates() -> void:
 	wire(g, "out", g2, "b")
 	wire(g2, "out", g, "b")
 	wire(g2, "out", y, "in")
-	Lib.defs["OSC"] = Lib.serialize(get_nodes_in_group("components"), wires.connections, true)
+	Lib.defs["OSC"] = Lib.serialize(get_nodes_in_group("components"), wires.connections)
 	for c in get_nodes_in_group("components"):
 		c.free()
 	wires.connections = []
 	var u := mk("custom:OSC")
 	tick(3)
-	check(true, "compressed ring oscillator returned")
+	check(true, "ring oscillator inside a saved component returned")
 	u.free()
+
+func test_deep_circuit_takes_one_tick_but_decompose_restores_real_delays() -> void:
+	_build_chain_def("C5", 5)
+	var main := _spawn_main()
+	var u := Lib.make("custom:C5")
+	main.add_child(u)
+	u.position = Vector2(400, 200)
+	main._decompose(u)
+	var comps: Array = main._components()
+	check(comps.filter(func(c): return c.type_id == "nand").size() == 5, "decompose restores all 5 inner gates")
+	check(main._wires.connections.size() == 11, "and their wires")
+	# the decomposed circuit has real per-gate delay again
+	var src: Node2D = comps.filter(func(c): return c.type_id == "source")[0]
+	var out: Node2D = comps.filter(func(c): return c.type_id == "output")[0]
+	for i in 8:
+		main._wires.step()
+		main._wires.update_instant()
+	check(out.value == true, "settled: NOT^5(0) = 1")
+	src.value = true
+	main._wires.step()
+	main._wires.update_instant()
+	check(out.value == true, "decomposed chain has not reacted after 1 tick")
+	for i in 6:
+		main._wires.step()
+		main._wires.update_instant()
+	check(out.value == false, "but settles after enough ticks")
+	main.free()
