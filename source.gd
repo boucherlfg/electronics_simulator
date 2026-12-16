@@ -5,11 +5,16 @@ extends Node2D
 const HALF := 20.0                 # half size of the body (world units)
 const PIN := Vector2(40.0, 0.0)    # output pin, lands on a grid point
 
+const PREFIX := "S"
+
 var value := false
 var label_name := "":
 	set(v):
 		label_name = v
 		queue_redraw()
+
+func _ready() -> void:
+	add_to_group("components")
 
 func hit(world_pos: Vector2) -> bool:
 	var p := to_local(world_pos)

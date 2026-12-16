@@ -1,16 +1,17 @@
 extends Node2D
 
 const SourceScript := preload("res://source.gd")
+const OutputScript := preload("res://output.gd")
 const CELL := 20.0
 const CLICK_SLOP := 4.0   # screen px of movement still counted as a click
 
-var _palette_btn: Button
+var _palette: Control
 var _dragged: Node2D = null
 var _grab_offset := Vector2.ZERO
 var _press_screen := Vector2.ZERO
 var _moved := false
 var _is_new := false
-var _counter := 0
+var _counters := {}
 var _edit: LineEdit = null
 var _editing: Node2D = null
 
@@ -21,20 +22,27 @@ func _build_palette() -> void:
 	var panel := PanelContainer.new()
 	panel.position = Vector2(10, 40)
 	$UI.add_child(panel)
-	_palette_btn = Button.new()
-	_palette_btn.text = "Digital source (drag me)"
-	_palette_btn.button_down.connect(_on_palette_down)
-	panel.add_child(_palette_btn)
+	_palette = panel
+	var box := VBoxContainer.new()
+	panel.add_child(box)
+	_add_palette_button(box, "Digital source (drag me)", SourceScript)
+	_add_palette_button(box, "Output pin (drag me)", OutputScript)
+
+func _add_palette_button(box: Control, text: String, script: Script) -> void:
+	var b := Button.new()
+	b.text = text
+	b.button_down.connect(_on_palette_down.bind(script))
+	box.add_child(b)
 
 func _snap(p: Vector2) -> Vector2:
 	return (p / CELL).round() * CELL
 
-func _on_palette_down() -> void:
+func _on_palette_down(script: Script) -> void:
 	var s := Node2D.new()
-	s.set_script(SourceScript)
+	s.set_script(script)
 	add_child(s)
-	_counter += 1
-	s.label_name = "S%d" % _counter
+	_counters[script] = _counters.get(script, 0) + 1
+	s.label_name = "%s%d" % [script.PREFIX, _counters[script]]
 	s.position = _snap(get_global_mouse_position())
 	_begin_drag(s, Vector2.ZERO, true)
 
@@ -46,7 +54,7 @@ func _begin_drag(s: Node2D, offset: Vector2, is_new: bool) -> void:
 	_press_screen = get_viewport().get_mouse_position()
 
 func _over_palette() -> bool:
-	return _palette_btn.get_global_rect().grow(8).has_point(get_viewport().get_mouse_position())
+	return _palette.get_global_rect().grow(8).has_point(get_viewport().get_mouse_position())
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
@@ -57,7 +65,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var kids := get_children()
 		kids.reverse()
 		for c in kids:
-			if c.get_script() == SourceScript and c.hit(wp):
+			if c.is_in_group("components") and c.hit(wp):
 				if event.double_click:
 					c.toggle()   # undo the toggle from the first click
 					_start_rename(c)
