@@ -6,7 +6,7 @@ const OutputScript := preload("res://output.gd")
 const NandScript := preload("res://nand.gd")
 const ClockScript := preload("res://clock.gd")
 const CustomScript := preload("res://custom.gd")
-const SAVE_PATH := "user://components.json"
+static var save_path := "user://components.json"   # overridable for tests
 
 static var defs := {}   # name -> {parts: [...], wires: [...]}
 
@@ -34,14 +34,14 @@ static func prefix(type: String) -> String:
 	return "U"
 
 static func load_defs() -> void:
-	if FileAccess.file_exists(SAVE_PATH):
-		var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	if FileAccess.file_exists(save_path):
+		var f := FileAccess.open(save_path, FileAccess.READ)
 		var d = JSON.parse_string(f.get_as_text())
 		if d is Dictionary:
 			defs = d
 
 static func save_defs() -> void:
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	var f := FileAccess.open(save_path, FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify(defs))
 

@@ -31,6 +31,14 @@ jobs:
           mkdir -p ~/.local/share/godot/export_templates
           unzip -q templates.tpz
           mv templates ~/.local/share/godot/export_templates/4.3.stable
+      - name: Run tests
+        run: |
+          godot --headless --import > /dev/null 2>&1 || true
+          status=0
+          godot --headless --path . -s tests/run_tests.gd > test.log 2>&1 || status=1
+          cat test.log
+          if grep -E "SCRIPT ERROR|Parse Error" test.log; then status=1; fi
+          exit $status
       - name: Import project and export for web
         run: |
           mkdir -p build/web

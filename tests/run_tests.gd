@@ -1,0 +1,442 @@
+extends SceneTree
+## Headless unit tests. Run with:
+##   godot --headless --path . -s tests/run_tests.gd
+## Exits with code 1 if any check fails.
+
+const Lib := preload("res://lib.gd")
+const WiresScript := preload("res://wires.gd")
+
+var _failures := 0
+var _checks := 0
+var _current := ""
+var wires: Node2D
+
+var _started := false
+
+# Tests run on the first frame, once the root viewport is inside the tree.
+func _process(_delta: float) -> bool:
+	if _started:
+		return false
+	_started = true
+	Lib.save_path = "user://test_components.json"
+	for m in get_method_list_of_tests():
+		_current = m
+		_fresh()
+		call(m)
+		_cleanup()
+	DirAccess.remove_absolute("user://test_components.json")
+	print("\n%d checks, %d failed" % [_checks, _failures])
+	quit(1 if _failures > 0 else 0)
+	return true
+
+func get_method_list_of_tests() -> Array:
+	var out := []
+	for m in get_script().get_script_method_list():
+		if m.name.begins_with("test_"):
+			out.append(m.name)
+	return out
+
+# ---------- helpers ----------
+
+func check(cond: bool, msg: String) -> void:
+	_checks += 1
+	if not cond:
+		_failures += 1
+		print("  FAIL [%s] %s" % [_current, msg])
+
+func _fresh() -> void:
+	DirAccess.remove_absolute(Lib.save_path)
+	Lib.defs = {}
+	wires = WiresScript.new()
+	root.add_child(wires)
+
+func _cleanup() -> void:
+	for n in get_nodes_in_group("components"):
+		n.free()
+	wires.free()
+
+func mk(type: String, label := "") -> Node2D:
+	var n := Lib.make(type)
+	n.label_name = label
+	root.add_child(n)
+	return n
+
+func wire(a: Node2D, ap: String, b: Node2D, bp: String) -> void:
+	wires.connect_pins({"comp": a, "pin": ap}, {"comp": b, "pin": bp})
+
+func tick(n := 1) -> void:
+	for i in n:
+		wires.step()
+		wires.update_instant()
+
+func set_src(s: Node2D, v: bool) -> void:
+	s.value = v
+	wires.update_instant()
+
+# ---------- basic parts ----------
+
+func test_source_toggle() -> void:
+	var s := mk("source", "A")
+	check(s.value == false, "source starts at 0")
+	s.toggle()
+	check(s.value == true, "toggle -> 1")
+	s.toggle()
+	check(s.value == false, "toggle -> 0")
+
+func test_source_to_output() -> void:
+	var s := mk("source", "A")
+	var o := mk("output", "Q")
+	wire(s, "out", o, "in")
+	tick()
+	check(o.value == false, "output follows 0")
+	s.toggle()
+	tick()
+	check(o.value == true, "output follows 1")
+	s.toggle()
+	tick()
+	check(o.value == false, "output follows back to 0")
+
+func test_unwired_output_is_zero() -> void:
+	var o := mk("output", "Q")
+	tick(3)
+	check(o.value == false, "unwired output is 0")
+
+func test_nand_truth_table() -> void:
+	var a := mk("source", "A")
+	var b := mk("source", "B")
+	var g := mk("nand", "N")
+	var o := mk("output", "Q")
+	wire(a, "out", g, "a")
+	wire(b, "out", g, "b")
+	wire(g, "out", o, "in")
+	var table := [[false, false, true], [false, true, true], [true, false, true], [true, true, false]]
+	for row in table:
+		a.value = row[0]
+		b.value = row[1]
+		tick(2)
+		check(o.value == row[2], "NAND(%s,%s) = %s" % [row[0], row[1], row[2]])
+
+func test_nand_unwired_outputs_one() -> void:
+	var g := mk("nand")
+	tick()
+	check(g.value == true, "NAND with no inputs outputs 1")
+
+func test_nand_has_one_tick_delay() -> void:
+	var a := mk("source")
+	var b := mk("source")
+	var g := mk("nand")
+	wire(a, "out", g, "a")
+	wire(b, "out", g, "b")
+	tick()
+	a.value = true
+	b.value = true
+	check(g.value == true, "gate output unchanged before tick")
+	tick()
+	check(g.value == false, "gate output changes after one tick")
+
+func test_gates_chain_with_delay_per_stage() -> void:
+	# source -> NAND(a,b tied) = NOT -> NOT: identity after 2 ticks
+	var s := mk("source")
+	var n1 := mk("nand")
+	var n2 := mk("nand")
+	var o := mk("output")
+	wire(s, "out", n1, "a")
+	wire(s, "out", n1, "b")
+	wire(n1, "out", n2, "a")
+	wire(n1, "out", n2, "b")
+	wire(n2, "out", o, "in")
+	tick(3)
+	check(o.value == false, "double NOT of 0 is 0")
+	s.value = true
+	tick(1)
+	check(o.value == false, "after 1 tick the change has not reached the output yet")
+	tick(1)
+	check(o.value == true, "after 2 ticks double NOT of 1 is 1")
+
+func test_clock_period() -> void:
+	var c := mk("clock")
+	var seen := []
+	for i in 12:
+		tick()
+		seen.append(c.value)
+	# ticks 1..12: low for ticks 1-3, high for 4-7, low for 8-11, high at 12
+	check(seen == [false, false, false, true, true, true, true, false, false, false, false, true],
+			"clock waveform: %s" % [seen])
+
+# ---------- sequential behaviour ----------
+
+func _make_sr_latch() -> Dictionary:
+	# Active-low SR latch: Q = NAND(S, Qn), Qn = NAND(R, Q)
+	var s := mk("source", "S")
+	var r := mk("source", "R")
+	var q := mk("nand", "Q")
+	var qn := mk("nand", "Qn")
+	var oq := mk("output", "OQ")
+	wire(s, "out", q, "a")
+	wire(qn, "out", q, "b")
+	wire(r, "out", qn, "a")
+	wire(q, "out", qn, "b")
+	wire(q, "out", oq, "in")
+	return {"s": s, "r": r, "q": q, "qn": qn, "oq": oq}
+
+func test_sr_latch_holds_state() -> void:
+	var l := _make_sr_latch()
+	l.s.value = true   # inactive (active low)
+	l.r.value = true
+	l.s.value = false  # set
+	tick(4)
+	check(l.q.value == true, "latch set: Q=1")
+	l.s.value = true   # release
+	tick(4)
+	check(l.q.value == true, "latch holds Q=1 after release")
+	l.r.value = false  # reset
+	tick(4)
+	check(l.q.value == false, "latch reset: Q=0")
+	l.r.value = true
+	tick(4)
+	check(l.q.value == false, "latch holds Q=0 after release")
+	check(l.oq.value == false, "output pin follows Q")
+
+func test_reset_sim_clears_gates() -> void:
+	var g := mk("nand")
+	tick(2)
+	check(wires.tick == 2, "tick counter advanced")
+	check(g.value == true, "gate high")
+	wires.reset_sim()
+	check(wires.tick == 0, "tick reset")
+	check(g.value == false, "gate value reset")
+
+# ---------- wiring rules ----------
+
+func test_input_has_single_driver() -> void:
+	var s1 := mk("source")
+	var s2 := mk("source")
+	var o := mk("output")
+	wire(s1, "out", o, "in")
+	wire(s2, "out", o, "in")
+	check(wires.connections.size() == 1, "second wire replaces the first")
+	check(wires.connections[0].from == s2, "the new wire is the one kept")
+
+func test_output_can_fan_out() -> void:
+	var s := mk("source")
+	var o1 := mk("output")
+	var o2 := mk("output")
+	wire(s, "out", o1, "in")
+	wire(s, "out", o2, "in")
+	check(wires.connections.size() == 2, "one source can drive several inputs")
+
+func test_invalid_connections_rejected() -> void:
+	var s1 := mk("source")
+	var s2 := mk("source")
+	var o1 := mk("output")
+	var o2 := mk("output")
+	wire(s1, "out", s2, "out")
+	wire(o1, "in", o2, "in")
+	check(wires.connections.is_empty(), "out->out and in->in are rejected")
+	var g := mk("nand")
+	wire(g, "out", g, "a")
+	check(wires.connections.is_empty(), "connecting a part to itself is rejected")
+
+func test_wire_direction_is_normalised() -> void:
+	var s := mk("source")
+	var o := mk("output")
+	wire(o, "in", s, "out")   # dragged from the input side
+	check(wires.connections.size() == 1 and wires.connections[0].from == s, "wire stored output->input")
+
+func test_remove_for_drops_wires() -> void:
+	var s := mk("source")
+	var o := mk("output")
+	wire(s, "out", o, "in")
+	wires.remove_for(o)
+	check(wires.connections.is_empty(), "wires of a removed part are dropped")
+
+# ---------- saved components ----------
+
+func _build_not_def(def_name := "NOT") -> void:
+	var a := mk("source", "A")
+	var g := mk("nand", "N")
+	var y := mk("output", "Y")
+	a.position = Vector2(0, 0)
+	g.position = Vector2(100, 0)
+	y.position = Vector2(200, 0)
+	wire(a, "out", g, "a")
+	wire(a, "out", g, "b")
+	wire(g, "out", y, "in")
+	var comps := get_nodes_in_group("components")
+	check(Lib.validate(comps, def_name) == "", "definition validates")
+	Lib.defs[def_name] = Lib.serialize(comps, wires.connections)
+	# clear the grid, as the user would
+	for n in get_nodes_in_group("components"):
+		n.free()
+	wires.connections = []
+
+func test_validate_errors() -> void:
+	var s := mk("source", "A")
+	check(Lib.validate([s], "X") != "", "needs an output")
+	var o := mk("output", "")
+	check(Lib.validate([s, o], "X") != "", "unnamed output rejected")
+	o.label_name = "Y"
+	check(Lib.validate([s, o], "") != "", "empty name rejected")
+	check(Lib.validate([s, o], "X") == "", "valid circuit accepted")
+	var s2 := mk("source", "A")
+	check(Lib.validate([s, s2, o], "X") != "", "duplicate source names rejected")
+	Lib.defs["X"] = {}
+	check(Lib.validate([s, o], "X") != "", "duplicate component name rejected")
+
+func test_custom_component_behaves_like_circuit() -> void:
+	_build_not_def()
+	var src := mk("source", "S")
+	var u := mk("custom:NOT", "U1")
+	var o := mk("output", "O")
+	check(u.pins().has("i_A") and u.pins().has("o_Y"), "pins named after the source/output")
+	wire(src, "out", u, "i_A")
+	wire(u, "o_Y", o, "in")
+	tick(3)
+	check(o.value == true, "NOT(0) = 1")
+	src.value = true
+	tick(3)
+	check(o.value == false, "NOT(1) = 0")
+
+func test_custom_component_has_delay() -> void:
+	_build_not_def()
+	var src := mk("source")
+	var u := mk("custom:NOT")
+	var o := mk("output")
+	wire(src, "out", u, "i_A")
+	wire(u, "o_Y", o, "in")
+	tick(3)
+	src.value = true
+	check(o.value == true, "output unchanged before tick")
+	tick(1)
+	check(o.value == false, "output changes after one tick, like the inner gate")
+
+func test_nested_custom_components() -> void:
+	_build_not_def("NOT")
+	# BUF = NOT(NOT(x)) built from two NOT components
+	var a := mk("source", "In")
+	var n1 := mk("custom:NOT")
+	var n2 := mk("custom:NOT")
+	var y := mk("output", "Out")
+	a.position = Vector2(0, 0)
+	n1.position = Vector2(100, 0)
+	n2.position = Vector2(200, 0)
+	y.position = Vector2(300, 0)
+	wire(a, "out", n1, "i_A")
+	wire(n1, "o_Y", n2, "i_A")
+	wire(n2, "o_Y", y, "in")
+	var comps := get_nodes_in_group("components")
+	Lib.defs["BUF"] = Lib.serialize(comps, wires.connections)
+	for n in get_nodes_in_group("components"):
+		n.free()
+	wires.connections = []
+	var src := mk("source")
+	var buf := mk("custom:BUF")
+	var o := mk("output")
+	wire(src, "out", buf, "i_In")
+	wire(buf, "o_Out", o, "in")
+	tick(4)
+	check(o.value == false, "BUF(0)=0")
+	src.value = true
+	tick(4)
+	check(o.value == true, "BUF(1)=1")
+
+func test_custom_pins_are_on_grid_points() -> void:
+	# 3 inputs, 2 outputs
+	var comps := []
+	for i in 3:
+		var s := mk("source", "I%d" % i)
+		s.position = Vector2(0, i * 40)
+		comps.append(s)
+	for i in 2:
+		var o := mk("output", "O%d" % i)
+		o.position = Vector2(100, i * 40)
+		comps.append(o)
+	Lib.defs["MIX"] = Lib.serialize(comps, [])
+	var u := mk("custom:MIX")
+	for pin in u.pins().values():
+		check(is_equal_approx(fmod(absf(pin.pos.x), 20.0), 0.0) and is_equal_approx(fmod(absf(pin.pos.y), 20.0), 0.0),
+				"pin %s is on a grid point" % [pin.pos])
+
+func test_custom_reset_state() -> void:
+	_build_not_def()
+	var u := mk("custom:NOT")
+	tick(2)
+	check(u.out_value("o_Y") == true, "NOT(unwired 0) = 1")
+	u.reset_state()
+	check(u.out_value("o_Y") == false, "reset clears internal state")
+
+func test_remove_def() -> void:
+	_build_not_def("NOT")
+	check(Lib.remove_def("NOT") == "", "unused def can be removed")
+	check(not Lib.defs.has("NOT"), "def is gone")
+	_build_not_def("NOT")
+	var a := mk("source", "A")
+	var n := mk("custom:NOT")
+	var y := mk("output", "Y")
+	wire(a, "out", n, "i_A")
+	wire(n, "o_Y", y, "in")
+	Lib.defs["WRAP"] = Lib.serialize(get_nodes_in_group("components"), wires.connections)
+	check(Lib.remove_def("NOT") != "", "def used by another def cannot be removed")
+	check(Lib.defs.has("NOT"), "blocked removal keeps the def")
+	check(Lib.remove_def("WRAP") == "", "the outer def can be removed")
+	check(Lib.remove_def("NOT") == "", "then the inner def can be removed")
+
+func test_defs_persist_to_disk() -> void:
+	_build_not_def("NOT")
+	Lib.save_defs()
+	Lib.defs = {}
+	Lib.load_defs()
+	check(Lib.defs.has("NOT"), "def reloaded from disk")
+	var u := Lib.make("custom:NOT")
+	check(u != null and u.pins().size() == 2, "reloaded def builds a working component")
+	u.free()
+
+func test_unknown_type_returns_null() -> void:
+	check(Lib.make("custom:DoesNotExist") == null, "unknown custom type -> null")
+	check(Lib.make("bogus") == null, "unknown type -> null")
+
+# ---------- main scene ----------
+
+func _spawn_main() -> Node2D:
+	var main: Node2D = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	return main
+
+func test_main_scene_loads() -> void:
+	var main := _spawn_main()
+	check(main._wires != null, "main created the wires node")
+	check(main._palette_box.get_child_count() == 4, "palette lists the 4 built-in parts")
+	main.free()
+
+func test_main_palette_lists_saved_components() -> void:
+	_build_not_def("NOT")
+	var main := _spawn_main()
+	check(main._palette_box.get_child_count() == 5, "saved component appears in the palette")
+	main.free()
+
+func test_main_decompose() -> void:
+	_build_not_def("NOT")
+	var main := _spawn_main()
+	var u := Lib.make("custom:NOT")
+	u.label_name = "U1"
+	main.add_child(u)
+	u.position = Vector2(400, 200)
+	var other := Lib.make("source")
+	main.add_child(other)
+	main._decompose(u)
+	var comps: Array = main._components()
+	check(comps.size() == 4, "decompose leaves the 3 inner parts plus the unrelated one (got %d)" % comps.size())
+	check(main._wires.connections.size() == 3, "inner wires restored (got %d)" % main._wires.connections.size())
+	var types := comps.map(func(c): return c.type_id)
+	check(types.count("nand") == 1 and types.count("output") == 1 and types.count("source") == 2, "right part types")
+	for c in comps:
+		check(fmod(absf(c.position.x), 20.0) == 0.0 and fmod(absf(c.position.y), 20.0) == 0.0, "decomposed part is on the grid")
+	main.free()
+
+func test_main_clear_grid() -> void:
+	var main := _spawn_main()
+	var s := Lib.make("source")
+	main.add_child(s)
+	main._clear_grid()
+	check(main._components().is_empty(), "clear removes all components")
+	main.free()

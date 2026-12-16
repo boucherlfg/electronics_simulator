@@ -87,7 +87,7 @@ func _inputs_of(comp: Node2D) -> Dictionary:
 	return ins
 
 ## Parts without delay (output pins) just follow their inputs.
-func _update_instant() -> void:
+func update_instant() -> void:
 	for comp in get_tree().get_nodes_in_group("components"):
 		if not comp.ticked:
 			var v: bool = comp.next_value(_inputs_of(comp), tick)
@@ -105,7 +105,7 @@ func _process(_delta: float) -> void:
 			step()
 			n += 1
 		_accum = minf(_accum, 1.0)
-	_update_instant()
+	update_instant()
 	var mp := get_global_mouse_position()
 	_hover = -1
 	var best := HOVER_DIST / get_canvas_transform().x.x
