@@ -5,6 +5,7 @@ extends Node2D
 const HALF := 20.0
 const PIN := Vector2(-40.0, 0.0)   # input pin, lands on a grid point
 const PREFIX := "O"
+const PIN_KIND := "in"
 
 var value := false
 var label_name := "":

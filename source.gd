@@ -6,6 +6,7 @@ const HALF := 20.0                 # half size of the body (world units)
 const PIN := Vector2(40.0, 0.0)    # output pin, lands on a grid point
 
 const PREFIX := "S"
+const PIN_KIND := "out"
 
 var value := false
 var label_name := "":

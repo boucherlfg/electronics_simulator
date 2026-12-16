@@ -6,6 +6,8 @@ const CELL := 20.0
 const CLICK_SLOP := 4.0   # screen px of movement still counted as a click
 
 var _palette: Control
+var _wires: Node2D
+const PIN_RADIUS := 10.0
 var _dragged: Node2D = null
 var _grab_offset := Vector2.ZERO
 var _press_screen := Vector2.ZERO
@@ -16,6 +18,9 @@ var _edit: LineEdit = null
 var _editing: Node2D = null
 
 func _ready() -> void:
+	_wires = Node2D.new()
+	_wires.set_script(preload("res://wires.gd"))
+	add_child(_wires)
 	_build_palette()
 
 func _build_palette() -> void:
@@ -64,6 +69,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		# topmost = last added
 		var kids := get_children()
 		kids.reverse()
+		if not event.double_click:
+			for c in kids:
+				if c.is_in_group("components") and c.pin_position().distance_to(wp) <= PIN_RADIUS:
+					_wires.preview_from = c
+					return
 		for c in kids:
 			if c.is_in_group("components") and c.hit(wp):
 				if event.double_click:
@@ -76,6 +86,16 @@ func _unhandled_input(event: InputEvent) -> void:
 
 # _input runs before the GUI, so drag motion/release work even over the palette.
 func _input(event: InputEvent) -> void:
+	if _wires.preview_from != null:
+		if event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var wp := get_global_mouse_position()
+			for c in get_children():
+				if c.is_in_group("components") and c != _wires.preview_from \
+						and c.pin_position().distance_to(wp) <= PIN_RADIUS:
+					_wires.connect_pins(_wires.preview_from, c)
+					break
+			_wires.preview_from = null
+		return
 	if _dragged == null:
 		return
 	if event is InputEventMouseMotion:
@@ -88,6 +108,7 @@ func _input(event: InputEvent) -> void:
 		if not _moved:
 			_dragged.toggle()
 		elif _over_palette():
+			_wires.remove_for(_dragged)
 			_dragged.queue_free()   # dropped back on the palette: delete
 		_dragged = null
 
