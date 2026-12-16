@@ -6,6 +6,10 @@ const HALF := 20.0                 # half size of the body (world units)
 const PIN := Vector2(40.0, 0.0)    # output pin, lands on a grid point
 
 var value := false
+var label_name := "":
+	set(v):
+		label_name = v
+		queue_redraw()
 
 func hit(world_pos: Vector2) -> bool:
 	var p := to_local(world_pos)
@@ -30,3 +34,5 @@ func _draw() -> void:
 	var text := "1" if value else "0"
 	var col := Color.BLACK if value else Color.WHITE
 	draw_string(font, Vector2(-HALF, 8.0), text, HORIZONTAL_ALIGNMENT_CENTER, HALF * 2, 24, col)
+	if label_name != "":
+		draw_string(font, Vector2(-HALF - 40.0, -HALF - 6.0), label_name, HORIZONTAL_ALIGNMENT_CENTER, HALF * 2 + 80.0, 16, Color(0.85, 0.9, 1.0))
