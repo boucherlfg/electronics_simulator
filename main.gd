@@ -111,6 +111,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		# topmost = last added
 		var kids := get_children()
 		kids.reverse()
+		for c in kids:
+			if c.is_in_group("components") and c.name_hit(wp):
+				_start_rename(c)
+				return
 		if not event.double_click:
 			for c in kids:
 				if c.is_in_group("components") and c.pin_position().distance_to(wp) <= PIN_RADIUS:
@@ -118,10 +122,6 @@ func _unhandled_input(event: InputEvent) -> void:
 					return
 		for c in kids:
 			if c.is_in_group("components") and c.hit(wp):
-				if event.double_click:
-					c.toggle()   # undo the toggle from the first click
-					_start_rename(c)
-					break
 				_begin_drag(c, c.position - wp, false)
 				move_child(c, -1)
 				break

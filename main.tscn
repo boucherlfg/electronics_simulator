@@ -20,4 +20,4 @@ offset_left = 10.0
 offset_top = 8.0
 offset_right = 600.0
 offset_bottom = 60.0
-text = "Drag from a pin to another pin to wire; hover a wire + Delete removes it.\nWheel: zoom   Middle or right drag / WASD: pan   Home: reset"
+text = "Click a name to rename it. Drag from a pin to another pin to wire; hover a wire + Delete removes it.\nWheel: zoom   Middle or right drag / WASD: pan   Home: reset"

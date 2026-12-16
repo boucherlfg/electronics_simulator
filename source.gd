@@ -21,6 +21,13 @@ func hit(world_pos: Vector2) -> bool:
 	var p := to_local(world_pos)
 	return absf(p.x) <= HALF and absf(p.y) <= HALF
 
+## True when the world position is over the name drawn above the box.
+func name_hit(world_pos: Vector2) -> bool:
+	var p := to_local(world_pos)
+	var w := ThemeDB.fallback_font.get_string_size(label_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+	var half_w := maxf(w / 2.0, 16.0) + 4.0
+	return absf(p.x) <= half_w and p.y >= -HALF - 24.0 and p.y <= -HALF
+
 func toggle() -> void:
 	value = not value
 	queue_redraw()
