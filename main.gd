@@ -6,7 +6,7 @@ const CLICK_SLOP := 4.0   # screen px of movement still counted as a click
 
 var _palette: Control
 var _palette_box: VBoxContainer
-var _save_dialog: PanelContainer
+var _save_dialog: Control
 var _wires: Node2D
 var _sim_refresh: Callable
 const PIN_RADIUS := 10.0
@@ -120,7 +120,9 @@ func _build_sim_bar() -> void:
 	clear.focus_mode = Control.FOCUS_NONE
 	_style_button(clear)
 	row.add_child(clear)
-	save.pressed.connect(func(): _save_dialog.visible = true)
+	save.pressed.connect(func():
+		_save_dialog.visible = true
+		_save_dialog.find_child("NameEdit", true, false).grab_focus())
 	clear.pressed.connect(_clear_grid)
 
 	var speed := HSlider.new()
@@ -355,19 +357,28 @@ func _clear_grid() -> void:
 	_wires.reset_sim()
 
 func _build_save_dialog() -> void:
+	var center := CenterContainer.new()
+	center.visible = false
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	$UI.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var panel := PanelContainer.new()
-	panel.visible = false
-	$UI.add_child(panel)
-	panel.set_anchors_preset(Control.PRESET_CENTER)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_save_dialog = panel
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.12, 0.13, 0.17)
+	bg.border_color = Color(1.0, 0.2, 0.2)
+	bg.set_border_width_all(2)
+	bg.set_corner_radius_all(6)
+	bg.set_content_margin_all(14)
+	panel.add_theme_stylebox_override("panel", bg)
+	center.add_child(panel)
+	_save_dialog = center
 	var col := VBoxContainer.new()
 	panel.add_child(col)
 	var title := Label.new()
 	title.text = "Save the current circuit as a component.\nSources become inputs, output pins become outputs."
 	col.add_child(title)
 	var name_edit := LineEdit.new()
+	name_edit.name = "NameEdit"
 	name_edit.placeholder_text = "Component name"
 	name_edit.custom_minimum_size = Vector2(260, 0)
 	col.add_child(name_edit)
@@ -396,9 +407,9 @@ func _build_save_dialog() -> void:
 		_add_palette_button("%s (drag me)" % def_name, "custom:" + def_name)
 		name_edit.text = ""
 		msg.text = ""
-		panel.visible = false
+		center.visible = false
 	ok.pressed.connect(do_save)
 	name_edit.text_submitted.connect(func(_t): do_save.call())
 	cancel.pressed.connect(func():
 		msg.text = ""
-		panel.visible = false)
+		center.visible = false)

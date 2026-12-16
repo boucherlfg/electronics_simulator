@@ -51,12 +51,12 @@ func setup(p_name: String, p_def: Dictionary, factory: Callable) -> void:
 	var hx := maxf(40.0, ceilf((max_in + max_out + 24.0) / 2.0 / 20.0) * 20.0)
 	half = Vector2(hx, maxi(maxi(ins.size(), outs.size()), 1) * 20.0)
 	for i in ins.size():
-		var key := "i_" + ins[i].label_name
+		var key: String = "i_" + ins[i].label_name
 		_in_nodes[key] = ins[i]
 		_in_keys.append(key)
 		_pins[key] = {"kind": "in", "pos": Vector2(-(hx + 20.0), (i - (ins.size() - 1) / 2.0) * 40.0)}
 	for i in outs.size():
-		var key := "o_" + outs[i].label_name
+		var key: String = "o_" + outs[i].label_name
 		_out_nodes[key] = outs[i]
 		_out_keys.append(key)
 		_pins[key] = {"kind": "out", "pos": Vector2(hx + 20.0, (i - (outs.size() - 1) / 2.0) * 40.0)}
