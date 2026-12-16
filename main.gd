@@ -2,6 +2,7 @@ extends Node2D
 
 const SourceScript := preload("res://source.gd")
 const OutputScript := preload("res://output.gd")
+const NandScript := preload("res://nand.gd")
 const CELL := 20.0
 const CLICK_SLOP := 4.0   # screen px of movement still counted as a click
 
@@ -33,6 +34,7 @@ func _build_palette() -> void:
 	panel.add_child(box)
 	_add_palette_button(box, "Digital source (drag me)", SourceScript)
 	_add_palette_button(box, "Output pin (drag me)", OutputScript)
+	_add_palette_button(box, "NAND gate (drag me)", NandScript)
 
 func _style_button(b: Button) -> void:
 	for state in ["normal", "hover", "pressed", "focus"]:
@@ -81,6 +83,17 @@ func _add_palette_button(box: Control, text: String, script: Script) -> void:
 	b.button_down.connect(_on_palette_down.bind(script))
 	box.add_child(b)
 
+## Topmost pin under a world position: {comp, pin} or {}.
+func _pin_at(wp: Vector2) -> Dictionary:
+	var kids := get_children()
+	kids.reverse()
+	for c in kids:
+		if c.is_in_group("components"):
+			for pin_name in c.pins():
+				if c.pin_global(pin_name).distance_to(wp) <= PIN_RADIUS:
+					return {"comp": c, "pin": pin_name}
+	return {}
+
 func _snap(p: Vector2) -> Vector2:
 	return (p / CELL).round() * CELL
 
@@ -116,10 +129,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_start_rename(c)
 				return
 		if not event.double_click:
-			for c in kids:
-				if c.is_in_group("components") and c.pin_position().distance_to(wp) <= PIN_RADIUS:
-					_wires.preview_from = c
-					return
+			var pin := _pin_at(wp)
+			if not pin.is_empty():
+				_wires.preview = pin
+				return
 		for c in kids:
 			if c.is_in_group("components") and c.hit(wp):
 				_begin_drag(c, c.position - wp, false)
@@ -128,15 +141,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 # _input runs before the GUI, so drag motion/release work even over the palette.
 func _input(event: InputEvent) -> void:
-	if _wires.preview_from != null:
+	if not _wires.preview.is_empty():
 		if event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			var wp := get_global_mouse_position()
-			for c in get_children():
-				if c.is_in_group("components") and c != _wires.preview_from \
-						and c.pin_position().distance_to(wp) <= PIN_RADIUS:
-					_wires.connect_pins(_wires.preview_from, c)
-					break
-			_wires.preview_from = null
+			var pin := _pin_at(get_global_mouse_position())
+			if not pin.is_empty():
+				_wires.connect_pins(_wires.preview, pin)
+			_wires.preview = {}
 		return
 	if _dragged == null:
 		return
