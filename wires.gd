@@ -167,7 +167,8 @@ func update_instant() -> void:
 			comp.queue_redraw()
 
 func _process(_delta: float) -> void:
-	connections = connections.filter(func(c): return is_instance_valid(c.from) and is_instance_valid(c.to))
+	connections = connections.filter(func(c): return is_instance_valid(c.from) and is_instance_valid(c.to) \
+			and c.from.pins().has(c.fp) and c.to.pins().has(c.tp))
 	selected = selected.filter(func(c): return connections.has(c))
 	if running:
 		_accum += _delta * rate

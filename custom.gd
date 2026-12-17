@@ -43,7 +43,8 @@ func setup(p_name: String, p_def: Dictionary, factory: Callable) -> void:
 	ins.sort_custom(by_pos)
 	outs.sort_custom(by_pos)
 	for w in def.wires:
-		if by_id.has(w[0]) and by_id.has(w[2]):
+		# (a wire to a port that no longer exists is ignored rather than crashing the circuit)
+		if by_id.has(w[0]) and by_id.has(w[2]) and by_id[w[0]].pins().has(w[1]) and by_id[w[2]].pins().has(w[3]):
 			conns.append({"from": by_id[w[0]], "fp": w[1], "to": by_id[w[2]], "tp": w[3]})
 
 	var font := ThemeDB.fallback_font

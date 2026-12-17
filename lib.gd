@@ -39,6 +39,8 @@ static func load_defs() -> void:
 		var d = JSON.parse_string(f.get_as_text())
 		if d is Dictionary:
 			defs = d
+			if repair_all() > 0:
+				save_defs()
 
 static func save_defs() -> void:
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
@@ -308,6 +310,7 @@ static func merge_defs(incoming: Dictionary) -> Dictionary:
 		if not defs.has(n):
 			defs[n] = incoming[n]
 			added.append(n)
+	repair_all()   # a pasted circuit may use older port names than the ones in the library
 	var err := ""
 	for n in added:
 		for p in defs[n].parts:
@@ -326,3 +329,88 @@ static func merge_defs(incoming: Dictionary) -> Dictionary:
 	if not added.is_empty():
 		save_defs()
 	return {"err": "", "added": added}
+
+# ---------- keeping saved circuits consistent when ports are renamed ----------
+
+## The pins a part type has, by kind: {in: [...], out: [...], any: [...]}.
+static func pins_of_type(type: String) -> Dictionary:
+	match type:
+		"source": return {"in": [], "out": ["out"], "any": []}
+		"output": return {"in": ["in"], "out": [], "any": []}
+		"nand": return {"in": ["a", "b"], "out": ["out"], "any": []}
+		"junction": return {"in": [], "out": [], "any": ["io"]}
+	var r := {"in": [], "out": [], "any": []}
+	if type.begins_with("custom:") and defs.has(type.substr(7)):
+		for p in defs[type.substr(7)].parts:
+			if p.type == "source":
+				r["in"].append("i_" + p.name)
+			elif p.type == "output":
+				r["out"].append("o_" + p.name)
+	return r
+
+## Wires inside saved circuits name pins by label ("i_S2"). If a circuit's source/output was
+## renamed, wires to its old name dangle. When a part has exactly as many unused ports of that kind
+## as dangling names, the names are matched in order (a lone one is unambiguous; several are a best
+## guess); anything left over is dropped. Returns 1 if the circuit was changed, else 0.
+static func repair_def(def_name: String) -> int:
+	var d: Dictionary = defs[def_name]
+	var by_id := {}
+	for p in d.parts:
+		by_id[p.id] = p
+	var before := JSON.stringify(d.wires)
+	var valid := func(ps: Dictionary, pin: String) -> bool:
+		return ps.in.has(pin) or ps.out.has(pin) or ps.any.has(pin)
+	var used := {}      # "part|pin" of ports some wire already uses
+	var missing := {}   # "part|kind" -> dangling names, in order of appearance
+	for w in d.wires:
+		for side in [[0, 1], [2, 3]]:
+			var id: String = w[side[0]]
+			var pin: String = w[side[1]]
+			if not by_id.has(id):
+				continue
+			var ps := pins_of_type(by_id[id].type)
+			if valid.call(ps, pin):
+				used[id + "|" + pin] = true
+			elif pin.begins_with("i_") or pin.begins_with("o_"):
+				var k: String = id + "|" + pin.left(2)
+				if not missing.has(k):
+					missing[k] = []
+				if not missing[k].has(pin):
+					missing[k].append(pin)
+	var remap := {}   # "part|old pin" -> new pin
+	for k in missing:
+		var id: String = k.get_slice("|", 0)
+		var ps := pins_of_type(by_id[id].type)
+		var pool: Array = ps.in if k.ends_with("|i_") else ps.out
+		var free := pool.filter(func(c): return not used.has(id + "|" + c))
+		var names: Array = missing[k].duplicate()
+		names.sort_custom(func(x, y): return String(x).naturalnocasecmp_to(String(y)) < 0)
+		if names.size() == free.size():
+			for i in names.size():
+				remap[id + "|" + names[i]] = free[i]
+	var keep := []
+	for w in d.wires:
+		var ok := true
+		for side in [[0, 1], [2, 3]]:
+			var id: String = w[side[0]]
+			var pin: String = w[side[1]]
+			if not by_id.has(id):
+				ok = false
+				continue
+			if valid.call(pins_of_type(by_id[id].type), pin):
+				continue
+			if remap.has(id + "|" + pin):
+				w[side[1]] = remap[id + "|" + pin]
+			else:
+				ok = false
+		if ok:
+			keep.append(w)
+	d.wires = keep
+	return 0 if JSON.stringify(d.wires) == before else 1
+
+## Repairs every saved circuit. Returns how many circuits were changed.
+static func repair_all() -> int:
+	var total := 0
+	for n in defs:
+		total += repair_def(n)
+	return total

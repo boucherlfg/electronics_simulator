@@ -607,7 +607,7 @@ func _restore(state: Dictionary) -> void:
 	for w in state.wires:
 		var a = keep.get(int(w[0]))
 		var b = keep.get(int(w[2]))
-		if a != null and b != null:
+		if a != null and b != null and a.pins().has(w[1]) and b.pins().has(w[3]):
 			var conn := {"from": a, "fp": w[1], "to": b, "tp": w[3]}
 			if w.size() > 4 and w[4] != null:
 				conn["mx"] = float(w[4])
@@ -1133,6 +1133,8 @@ func _save_component(raw_name: String) -> String:
 		return err
 	var existed := Lib.defs.has(def_name)
 	Lib.defs[def_name] = Lib.serialize(comps, _wires.connections)
+	# if a port was renamed, point the wires of other circuits at its new name where that is unambiguous
+	var repaired := Lib.repair_all() if existed else 0
 	Lib.save_defs()
 	var parts := def_name.split("/")
 	var path := ""
@@ -1140,5 +1142,8 @@ func _save_component(raw_name: String) -> String:
 		path = parts[i] if path == "" else path + "/" + parts[i]
 		_open_folders[path] = true
 	_rebuild_custom_palette()
-	_toast(("Replaced '%s'" if existed else "Saved '%s'") % def_name, Color(0.5, 0.9, 0.6))
+	var note := ("Replaced '%s'" if existed else "Saved '%s'") % def_name
+	if repaired > 0:
+		note += " (re-pointed wires in %d other circuit%s to its renamed ports)" % [repaired, "" if repaired == 1 else "s"]
+	_toast(note, Color(0.5, 0.9, 0.6))
 	return ""

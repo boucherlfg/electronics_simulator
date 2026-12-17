@@ -2103,3 +2103,77 @@ func test_ripple_counter_of_master_slave_flip_flops_counts_through_compression()
 		tick(8)   # let the ripple through the stages (each adds a tick or two) while the clock is low
 		counts.append((1 if outs[0].value else 0) + (2 if outs[1].value else 0) + (4 if outs[2].value else 0))
 	check(counts == [0, 1, 2, 3, 4, 5, 6, 7, 0, 1], "counts up and wraps, one step per clock cycle: %s" % [counts])
+
+func _inv_def(in_name: String, out_name: String) -> Dictionary:
+	return {"parts": [{"id": "0", "type": "nand", "name": "N", "pos": [0, 0], "rot": 0},
+		{"id": "1", "type": "output", "name": out_name, "pos": [200, 0], "rot": 0},
+		{"id": "2", "type": "source", "name": in_name, "pos": [-200, 0], "rot": 0}],
+		"wires": [["2", "out", "0", "a"], ["2", "out", "0", "b"], ["0", "out", "1", "in"]]}
+
+func _user_of_inv(in_pin: String, out_pin: String) -> Dictionary:
+	# source -> [inverter] -> two outputs (the inverter's output pin is used by two wires)
+	return {"parts": [{"id": "0", "type": "source", "name": "A", "pos": [0, 0], "rot": 0},
+		{"id": "1", "type": "custom:INV", "name": "U", "pos": [100, 0], "rot": 0},
+		{"id": "2", "type": "output", "name": "X", "pos": [300, 0], "rot": 0},
+		{"id": "3", "type": "output", "name": "Y", "pos": [300, 80], "rot": 0}],
+		"wires": [["0", "out", "1", in_pin], ["1", out_pin, "2", "in"], ["1", out_pin, "3", "in"]]}
+
+func test_renamed_port_is_followed_by_other_circuits() -> void:
+	Lib.defs["INV"] = _inv_def("S1", "O1")           # the inverter's ports were renamed from S2/O2
+	Lib.defs["USER"] = _user_of_inv("i_S2", "o_O2")  # but this circuit still uses the old names
+	check(Lib.repair_all() == 1, "one circuit repaired")
+	var w: Array = Lib.defs["USER"].wires
+	check(w.size() == 3 and w[0][3] == "i_S1" and w[1][1] == "o_O1" and w[2][1] == "o_O1", "wires follow the renamed ports, both uses of the output (%s)" % [w])
+	var u := mk("custom:USER", "U")
+	var q := mk("output", "q")
+	var s := mk("source", "s")
+	wire(s, "out", u, "i_A"); wire(u, "o_X", q, "in")
+	s.value = false
+	tick(4)
+	check(q.value, "the repaired circuit works")
+
+func test_several_renamed_ports_are_matched_in_order_and_mismatches_dropped() -> void:
+	Lib.defs["TWO"] = {"parts": [{"id": "0", "type": "nand", "name": "N", "pos": [0, 0], "rot": 0},
+		{"id": "1", "type": "output", "name": "O2", "pos": [200, 0], "rot": 0},
+		{"id": "2", "type": "source", "name": "S2", "pos": [-200, 0], "rot": 0},
+		{"id": "3", "type": "source", "name": "S3", "pos": [-200, 60], "rot": 0}],
+		"wires": [["2", "out", "0", "a"], ["3", "out", "0", "b"], ["0", "out", "1", "in"]]}
+	Lib.defs["USES"] = {"parts": [{"id": "0", "type": "source", "name": "A", "pos": [0, 0], "rot": 0},
+		{"id": "1", "type": "source", "name": "B", "pos": [0, 60], "rot": 0},
+		{"id": "2", "type": "custom:TWO", "name": "U", "pos": [100, 0], "rot": 0},
+		{"id": "3", "type": "output", "name": "Q", "pos": [300, 0], "rot": 0}],
+		"wires": [["0", "out", "2", "i_S5"], ["1", "out", "2", "i_S6"], ["2", "o_O5", "3", "in"]]}
+	Lib.repair_all()
+	var w: Array = Lib.defs["USES"].wires
+	check(w[0][3] == "i_S2" and w[1][3] == "i_S3" and w[2][1] == "o_O2", "S5,S6 -> S2,S3 in order; O5 -> O2 (%s)" % [w])
+	# three dangling names but only two free ports: not guessed, dropped
+	Lib.defs["USES2"] = {"parts": Lib.defs["USES"].parts.duplicate(true),
+		"wires": [["0", "out", "2", "i_X"], ["1", "out", "2", "i_Y"], ["1", "out", "2", "i_Z"], ["2", "o_O2", "3", "in"]]}
+	Lib.repair_all()
+	check(Lib.defs["USES2"].wires.size() == 1, "an ambiguous mismatch is dropped, the valid wire kept (%d)" % Lib.defs["USES2"].wires.size())
+
+func test_circuit_with_a_dangling_pin_name_does_not_crash() -> void:
+	Lib.defs["INV"] = _inv_def("S1", "O1")
+	Lib.defs["BAD"] = _user_of_inv("i_GONE", "o_GONE")   # not repaired on purpose: built straight from the def
+	var u := mk("custom:BAD", "U")                      # must not raise a script error
+	u._compile()
+	check(u.pins().has("o_X"), "the circuit still builds")
+	tick(2)
+	check(true, "and runs")
+
+func test_overwriting_with_renamed_ports_repairs_other_circuits() -> void:
+	var main := _spawn_main()
+	Lib.defs["INV"] = _inv_def("S2", "O2")
+	Lib.defs["USER"] = _user_of_inv("i_S2", "o_O2")
+	main._clear_grid()
+	var s := Lib.make("source"); s.label_name = "S1"; s.position = Vector2(0, 0)
+	var n := Lib.make("nand"); n.label_name = "N"; n.position = Vector2(150, 0)
+	var o := Lib.make("output"); o.label_name = "O1"; o.position = Vector2(300, 0)
+	main.add_child(s); main.add_child(n); main.add_child(o)
+	main._wires.connect_pins({"comp": s, "pin": "out"}, {"comp": n, "pin": "a"})
+	main._wires.connect_pins({"comp": s, "pin": "out"}, {"comp": n, "pin": "b"})
+	main._wires.connect_pins({"comp": n, "pin": "out"}, {"comp": o, "pin": "in"})
+	check(main._save_component("INV") == "", "saved over the old inverter with ports S1/O1")
+	var w: Array = Lib.defs["USER"].wires
+	check(w[0][3] == "i_S1" and w[1][1] == "o_O1", "USER now points at the renamed ports (%s)" % [w])
+	main.free()
