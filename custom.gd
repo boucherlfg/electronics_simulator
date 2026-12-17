@@ -16,6 +16,8 @@ var _pins := {}
 var _in_keys: Array = []
 var _out_keys: Array = []
 var _last_ins := {}
+var _oscillating := false        # did not settle last time (a clock or ring): advances one gate delay per tick
+var _settled := false            # at rest for _last_ins: running again with the same inputs changes nothing
 
 func setup(p_name: String, p_def: Dictionary, factory: Callable) -> void:
 	def_name = p_name
@@ -77,9 +79,32 @@ func out_value(pin: String) -> bool:
 	return _out_nodes[pin].value if _out_nodes.has(pin) else false
 
 func next_value(ins: Dictionary, tick: int) -> bool:
+	_compile()
+	var memo_key := -1
+	if _pure:
+		memo_key = _input_mask(ins)
+		if memo_key >= 0 and _memo.has(memo_key):
+			# A feedback-free circuit always settles to the same outputs for the same inputs.
+			var outs: Array = _memo[memo_key]
+			for i in _out_keys.size():
+				_out_nodes[_out_keys[i]].value = outs[i]
+			_last_ins = ins
+			last_changed = false
+			_settled = true
+			_oscillating = false
+			return outs[0] if not outs.is_empty() else false
+	if _settled and ins == _last_ins:
+		last_changed = false   # same inputs and already at rest: nothing can change
+		return _out_nodes[_out_keys[0]].value if not _out_keys.is_empty() else false
+	var same_inputs: bool = ins == _last_ins
 	_last_ins = ins
 	for key in _in_nodes:
 		_in_nodes[key].value = ins.get(key, false)
+	if _oscillating and same_inputs:
+		# Known oscillator under these inputs: don't retry settling, just advance one gate delay.
+		last_changed = _substep(tick, false)
+		queue_redraw()
+		return _out_nodes[_out_keys[0]].value if not _out_keys.is_empty() else false
 	# The inner circuit settles completely within this one outer tick: keep running it
 	# until it stops changing (capped, so oscillators can't hang).
 	var before := capture_state()
@@ -95,6 +120,13 @@ func next_value(ins: Dictionary, tick: int) -> bool:
 		# Advance by a single gate delay per tick instead, so it runs at its natural speed.
 		restore_state(before)
 		last_changed = _substep(tick, false)
+	_settled = not last_changed
+	_oscillating = last_changed
+	if memo_key >= 0 and _settled and _memo.size() < 4096:
+		var outs2 := []
+		for k in _out_keys:
+			outs2.append(_out_nodes[k].value)
+		_memo[memo_key] = outs2
 	queue_redraw()
 	return _out_nodes[_out_keys[0]].value if not _out_keys.is_empty() else false
 
@@ -107,6 +139,8 @@ func capture_state() -> Array:
 
 func restore_state(s: Array) -> void:
 	last_changed = s[0]
+	_settled = false
+	_oscillating = false
 	for i in parts.size():
 		parts[i].value = s[1][i][0]
 		if s[1][i][1] != null:
@@ -115,51 +149,183 @@ func restore_state(s: Array) -> void:
 ## Runs inner ticks until nothing changes. Returns true if it still had not settled (oscillating).
 func _settle(tick: int, sequential: bool) -> bool:
 	var changed := _substep(tick, sequential)
-	var cap := parts.size() * 2 + 4
+	var cap := _ticked_parts().size() * 2 + 4   # an acyclic circuit settles within its depth
 	while changed and cap > 0:
 		cap -= 1
 		changed = _substep(tick, sequential)
 	return changed
 
+# ---- compiled wiring: the inner circuit never changes, so work out its nets once ----
+
+var _compiled := false
+var _pure := false               # no feedback anywhere inside (nested parts included)
+var _memo := {}                  # input bits -> settled output values (only for pure circuits)
+var _n_nets := 0
+var _drivers: Array = []         # net -> [[part, pin], ...] of output pins on it
+var _in_nets := {}               # part -> [[pin, net], ...] of its input pins (all other inputs read false)
+var _io_net := {}                # junction -> net
+var _ticked_list: Array = []
+var _plain_list: Array = []
+
+func _ticked_parts() -> Array:
+	_compile()
+	return _ticked_list
+
+func _compile() -> void:
+	if _compiled:
+		return
+	_compiled = true
+	var idx := {}
+	var parent: Array = []
+	var ends: Array = []
+	var ep := func(p: Node2D, pin: String) -> int:
+		var k := Nets.key(p, pin)
+		if not idx.has(k):
+			idx[k] = parent.size()
+			parent.append(parent.size())
+			ends.append([p, pin])
+		return idx[k]
+	var find := func(i: int) -> int:
+		while parent[i] != i:
+			parent[i] = parent[parent[i]]
+			i = parent[i]
+		return i
+	for w in conns:
+		var a: int = find.call(ep.call(w.from, w.fp))
+		var b: int = find.call(ep.call(w.to, w.tp))
+		if a != b:
+			parent[a] = b
+	var net_id := {}
+	for i in parent.size():
+		var r: int = find.call(i)
+		if not net_id.has(r):
+			net_id[r] = net_id.size()
+	_n_nets = net_id.size()
+	_drivers = []
+	for i in _n_nets:
+		_drivers.append([])
+	for i in parent.size():
+		var n: int = net_id[find.call(i)]
+		var p: Node2D = ends[i][0]
+		var pin: String = ends[i][1]
+		var kind: String = p.pins()[pin].kind
+		if kind == "out":
+			_drivers[n].append([p, pin])
+		elif kind == "in":
+			if not _in_nets.has(p):
+				_in_nets[p] = []
+			_in_nets[p].append([pin, n])
+		elif p.type_id == "junction":
+			_io_net[p] = n
+	for p in parts:
+		if p.ticked:
+			_ticked_list.append(p)
+		else:
+			_plain_list.append(p)
+	_pure = _in_keys.size() <= 60 and _acyclic()
+
+## True if no signal can travel in a loop, and every nested saved part is itself feedback-free.
+func _acyclic() -> bool:
+	for p in parts:
+		if p.has_method("_compile"):
+			p._compile()
+			if not p._pure:
+				return false
+	var succ := {}
+	var indeg := {}
+	for p in parts:
+		succ[p] = []
+		indeg[p] = 0
+	for net in _n_nets:
+		for d in _drivers[net]:
+			for p in parts:
+				if _in_nets.has(p):
+					for e in _in_nets[p]:
+						if e[1] == net:
+							succ[d[0]].append(p)
+							indeg[p] += 1
+	var queue: Array = []
+	for p in parts:
+		if indeg[p] == 0:
+			queue.append(p)
+	var seen := 0
+	while not queue.is_empty():
+		var p = queue.pop_back()
+		seen += 1
+		for s in succ[p]:
+			indeg[s] -= 1
+			if indeg[s] == 0:
+				queue.append(s)
+	return seen == parts.size()
+
+func _input_mask(ins: Dictionary) -> int:
+	var m := 0
+	for i in _in_keys.size():
+		if ins.get(_in_keys[i], false):
+			m |= 1 << i
+	return m
+
+## Level of every net: true if any output pin on it is high.
+func _net_levels() -> Array:
+	var lv := []
+	lv.resize(_n_nets)
+	for i in _n_nets:
+		var high := false
+		for d in _drivers[i]:
+			if d[0].out_value(d[1]):
+				high = true
+				break
+		lv[i] = high
+	return lv
+
+func _ins_of(p: Node2D, lv: Array) -> Dictionary:
+	var ins := {}
+	var pins: Dictionary = p.pins()
+	for pin_name in pins:
+		if pins[pin_name].kind == "in":
+			ins[pin_name] = false
+	if _in_nets.has(p):
+		for e in _in_nets[p]:
+			ins[e[0]] = lv[e[1]]
+	return ins
+
 ## One inner tick. Returns true if anything inside changed. Normally every delayed part reads the
 ## same snapshot and they switch together; `sequential` lets each one see the one before it.
 func _substep(tick: int, sequential := false) -> bool:
+	_compile()
 	var changed := false
-	var lv := Nets.levels(conns)
 	if sequential:
-		for n in parts:
-			if not n.ticked:
-				continue
-			var v: bool = n.next_value(Nets.inputs_of(n, Nets.levels(conns)), tick)
+		for n in _ticked_list:
+			var v: bool = n.next_value(_ins_of(n, _net_levels()), tick)
 			if n.value != v or n.get("last_changed") == true:
 				changed = true
 			n.value = v
 	else:
-		var snapshot := {}
-		for n in parts:
-			if n.ticked:
-				snapshot[n] = Nets.inputs_of(n, lv)
-		var next := {}
-		for n in snapshot:
-			next[n] = n.next_value(snapshot[n], tick)
-		for n in next:
-			if n.value != next[n] or n.get("last_changed") == true:
+		var lv := _net_levels()
+		var next := []
+		for n in _ticked_list:
+			next.append(n.next_value(_ins_of(n, lv), tick))
+		for i in _ticked_list.size():
+			var n: Node2D = _ticked_list[i]
+			if n.value != next[i] or n.get("last_changed") == true:
 				changed = true
-			n.value = next[n]
-	lv = Nets.levels(conns)   # levels after the parts switched
-	for n in parts:
-		if not n.ticked:
-			var v: bool
-			if n.type_id == "junction":
-				v = lv.get(Nets.key(n, "io"), false)
-			else:
-				v = n.next_value(Nets.inputs_of(n, lv), tick)
-			if v != n.value:
-				changed = true
-			n.value = v
+			n.value = next[i]
+	var lv2 := _net_levels()   # levels after the parts switched
+	for n in _plain_list:
+		var v: bool
+		if n.type_id == "junction":
+			v = lv2[_io_net[n]] if _io_net.has(n) else false
+		else:
+			v = n.next_value(_ins_of(n, lv2), tick)
+		if v != n.value:
+			changed = true
+		n.value = v
 	return changed
 
 func reset_state() -> void:
+	_settled = false
+	_oscillating = false
+	_last_ins = {}
 	for n in parts:
 		n.reset_state()
 	value = false

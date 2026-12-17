@@ -2000,3 +2000,69 @@ func test_clock_built_from_a_ring_inside_a_saved_component_drives_a_toggle_ff() 
 		tick()
 		seen.append(q.value)
 	check(seen.has(true) and seen.has(false), "a three-inverter ring clock oscillates: %s" % [seen])
+
+func test_feedback_free_saved_circuits_are_cached_and_stay_correct() -> void:
+	_build_not_def("NOT")
+	# AND2 = NOT(NAND) built from the saved NOT, nested one level deep
+	var a := mk("source", "A"); var b := mk("source", "B")
+	var g := mk("nand", "G"); var n := mk("custom:NOT", "N"); var y := mk("output", "Y")
+	wire(a, "out", g, "a"); wire(b, "out", g, "b"); wire(g, "out", n, "i_A"); wire(n, "o_Y", y, "in")
+	Lib.defs["AND"] = Lib.serialize(get_nodes_in_group("components"), wires.connections)
+	var u := mk("custom:AND", "U")
+	u._compile()
+	check(u._pure, "a circuit with no loops inside (nested saved parts included) is feedback-free")
+	var sa := mk("source", "sa"); var sb := mk("source", "sb"); var q := mk("output", "q")
+	wire(sa, "out", u, "i_A"); wire(sb, "out", u, "i_B"); wire(u, "o_Y", q, "in")
+	for pass_i in 3:   # the second and third passes come from the cache
+		for va in [false, true]:
+			for vb in [false, true]:
+				sa.value = va; sb.value = vb
+				tick(3)
+				check(q.value == (va and vb), "AND(%s,%s) pass %d -> %s" % [va, vb, pass_i, q.value])
+	check(u._memo.size() == 4, "one cache entry per input combination (%d)" % u._memo.size())
+
+func test_latches_and_oscillators_are_not_treated_as_feedback_free() -> void:
+	var parts := [
+		{"id": "0", "type": "source", "name": "S", "pos": [0, 0], "rot": 0},
+		{"id": "1", "type": "source", "name": "R", "pos": [0, 100], "rot": 0},
+		{"id": "2", "type": "nand", "name": "N1", "pos": [200, 0], "rot": 0},
+		{"id": "3", "type": "nand", "name": "N2", "pos": [200, 100], "rot": 0},
+		{"id": "4", "type": "output", "name": "Q", "pos": [400, 0], "rot": 0}]
+	var w := [["0", "out", "2", "a"], ["3", "out", "2", "b"], ["2", "out", "3", "a"], ["1", "out", "3", "b"], ["2", "out", "4", "in"]]
+	Lib.defs["SR"] = {"parts": parts, "wires": w}
+	var u := mk("custom:SR", "U")
+	u._compile()
+	check(not u._pure, "a latch has feedback, so it keeps its own state (no caching)")
+	Lib.defs["WRAP"] = {"parts": [{"id": "0", "type": "custom:SR", "name": "X", "pos": [0, 0], "rot": 0},
+		{"id": "1", "type": "source", "name": "S", "pos": [-200, 0], "rot": 0},
+		{"id": "2", "type": "source", "name": "R", "pos": [-200, 100], "rot": 0},
+		{"id": "3", "type": "output", "name": "Q", "pos": [200, 0], "rot": 0}],
+		"wires": [["1", "out", "0", "i_S"], ["2", "out", "0", "i_R"], ["0", "o_Q", "3", "in"]]}
+	var wr := mk("custom:WRAP", "W")
+	wr._compile()
+	check(not wr._pure, "a circuit that contains a latch is not feedback-free either")
+
+func test_deeply_nested_saved_circuits_run_fast() -> void:
+	# Four levels of nesting used to cost hundreds of evaluations per gate.
+	Lib.defs["L0"] = {"parts": [{"id": "0", "type": "nand", "name": "N", "pos": [0, 0], "rot": 0},
+		{"id": "1", "type": "output", "name": "O", "pos": [200, 0], "rot": 0},
+		{"id": "2", "type": "source", "name": "S", "pos": [-200, 0], "rot": 0}],
+		"wires": [["2", "out", "0", "a"], ["2", "out", "0", "b"], ["0", "out", "1", "in"]]}
+	for lvl in range(1, 7):
+		Lib.defs["L%d" % lvl] = {"parts": [{"id": "0", "type": "custom:L%d" % (lvl - 1), "name": "A", "pos": [0, 0], "rot": 0},
+			{"id": "1", "type": "custom:L%d" % (lvl - 1), "name": "B", "pos": [100, 0], "rot": 0},
+			{"id": "2", "type": "output", "name": "O", "pos": [300, 0], "rot": 0},
+			{"id": "3", "type": "source", "name": "S", "pos": [-200, 0], "rot": 0}],
+			"wires": [["3", "out", "0", "i_S"], ["0", "o_O", "1", "i_S"], ["1", "o_O", "2", "in"]]}
+	var u := mk("custom:L6", "U")
+	var s := mk("source", "s"); var q := mk("output", "q")
+	wire(s, "out", u, "i_S"); wire(u, "o_O", q, "in")
+	var t0 := Time.get_ticks_msec()
+	for i in 40:
+		s.value = (i % 2 == 0)
+		tick(2)
+	check(Time.get_ticks_msec() - t0 < 2000, "nested evaluation is fast (%d ms)" % (Time.get_ticks_msec() - t0))
+	# 2^6 = 64 inverters in a row: even, so the output equals the input
+	s.value = true
+	tick(3)
+	check(q.value, "64 inverters in series give back the input")
