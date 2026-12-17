@@ -407,7 +407,7 @@ func _spawn_main() -> Node2D:
 func test_main_scene_loads() -> void:
 	var main := _spawn_main()
 	check(main._wires != null, "main created the wires node")
-	check(main._palette_box.get_child_count() == 5 and main._custom_box.get_child_count() == 0, "palette has the 3 built-in parts and no saved ones")
+	check(main._palette_box.get_child_count() == 6 and main._custom_box.get_child_count() == 0, "palette has the 4 built-in parts (+wire, +saved box) and no saved ones")
 	main.free()
 
 func test_main_palette_lists_saved_components() -> void:
@@ -2261,3 +2261,47 @@ func test_console_toggles_and_shows_log() -> void:
 	check(not main._console.visible, "console closes")
 	main.free()
 	Log.clear()
+
+
+# ---------- notes ----------
+
+func test_note_is_a_pinless_multiline_part() -> void:
+	var n := Lib.make("note")
+	check(n != null and n.pins().is_empty(), "note exists and has no pins")
+	n.label_name = "one"
+	n.hit(Vector2.ZERO)
+	var w1: float = n.half.x
+	var h1: float = n.half.y
+	n.label_name = "a much longer line\nsecond line"
+	n.hit(Vector2.ZERO)
+	check(n.half.x > w1 and n.half.y > h1, "body grows with the text")
+	n.rotate_cw()
+	check(n.quarter_turns == 0, "notes don't rotate")
+	n.free()
+
+func test_note_survives_save_copy_undo_and_ignores_simulation() -> void:
+	var main := _spawn_main()
+	main._clear_grid()
+	var s := Lib.make("source"); s.label_name = "S1"; s.value = true
+	var o := Lib.make("output"); o.label_name = "O1"; o.position = Vector2(200, 0)
+	var t := Lib.make("note"); t.label_name = "hello\nworld"; t.position = Vector2(100, 100)
+	main.add_child(s); main.add_child(o); main.add_child(t)
+	main._wires.connect_pins({"comp": s, "pin": "out"}, {"comp": o, "pin": "in"})
+	for i in 3:
+		main._wires.step()
+		main._wires.update_instant()
+	check(o.value, "circuit still simulates with a note on the grid")
+	check(main._save_component("WITHNOTE") == "", "saving works with a note")
+	var def: Dictionary = Lib.defs["WITHNOTE"]
+	var found := false
+	for p in def.parts:
+		if p.type == "note" and p.name == "hello\nworld":
+			found = true
+	check(found, "note text is saved with its multi-line text")
+	var u := Lib.make("custom:WITHNOTE")
+	check(u != null and u.pins().size() == 2, "saved circuit has only the source/output ports")
+	u.free()
+	main._select_only(t)
+	var back := Lib.clip_from_text(Lib.clip_to_text(main._selection_clip()))
+	check(back.err == "" and back.clip.items.size() == 1 and back.clip.items[0].name == "hello\nworld", "a note copies through clipboard text (%s)" % back.err)
+	main.free()

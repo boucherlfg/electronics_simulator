@@ -44,7 +44,7 @@ var _press_screen := Vector2.ZERO
 var _moved := false
 var _is_new := false
 var _counters := {}
-var _edit: LineEdit = null
+var _edit: Control = null
 var _editing: Node2D = null
 
 func _ready() -> void:
@@ -74,6 +74,7 @@ func _build_palette() -> void:
 	_add_palette_button("Digital source", "source")
 	_add_palette_button("Output pin", "output")
 	_add_palette_button("NAND gate", "nand")
+	_add_palette_button("Note", "note")
 	_wire_btn = Button.new()
 	_wire_btn.text = "Wire (click to toggle)"
 	_wire_btn.toggle_mode = true
@@ -660,7 +661,7 @@ func _on_palette_down(type: String) -> void:
 		return
 	add_child(s)
 	_counters[type] = _counters.get(type, 0) + 1
-	s.label_name = "%s%d" % [Lib.prefix(type), _counters[type]]
+	s.label_name = "Note" if type == "note" else "%s%d" % [Lib.prefix(type), _counters[type]]
 	s.position = _snap(get_global_mouse_position())
 	_select_only(s)
 	_begin_drag(s, Vector2.ZERO, true)
@@ -1093,6 +1094,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			if c.is_in_group("components") and c.name_hit(wp):
 				_start_rename(c)
 				return
+		if event.double_click:   # double-click a note to edit its text
+			var hit_note := _top_component_at(wp)
+			if hit_note != null and hit_note.type_id == "note":
+				_start_rename(hit_note)
+				return
 		if not event.double_click:
 			var free_draw: bool = event.shift_pressed or _wire_mode   # Shift or Wire mode: wires from anywhere
 			var pin := _pin_at(wp, free_draw)
@@ -1177,6 +1183,9 @@ func _input(event: InputEvent) -> void:
 func _start_rename(s: Node2D) -> void:
 	_finish_rename(false)
 	_editing = s
+	if s.type_id == "note":
+		_start_note_edit(s)
+		return
 	_edit = LineEdit.new()
 	_edit.text = s.label_name
 	_edit.custom_minimum_size = Vector2(140, 0)
@@ -1188,14 +1197,38 @@ func _start_rename(s: Node2D) -> void:
 	_edit.text_submitted.connect(func(_t): _finish_rename(true))
 	_edit.focus_exited.connect(func(): _finish_rename(true))
 
+## Notes are edited in a multi-line box: click away or press Ctrl+Enter to finish, Esc to cancel.
+func _start_note_edit(s: Node2D) -> void:
+	var t := TextEdit.new()
+	t.text = s.label_name
+	t.custom_minimum_size = Vector2(260, 110)
+	t.size = Vector2(260, 110)
+	var screen: Vector2 = get_canvas_transform() * s.position
+	t.position = screen + Vector2(-130, 30)
+	$UI.add_child(t)
+	_edit = t
+	t.grab_focus()
+	t.select_all()
+	t.gui_input.connect(func(ev):
+		if ev is InputEventKey and ev.pressed:
+			if ev.keycode == KEY_ESCAPE:
+				_finish_rename(false)
+				get_viewport().set_input_as_handled()
+			elif ev.keycode in [KEY_ENTER, KEY_KP_ENTER] and (ev.ctrl_pressed or ev.meta_pressed):
+				_finish_rename(true)
+				get_viewport().set_input_as_handled())
+	t.focus_exited.connect(func(): _finish_rename(true))
+
 func _finish_rename(apply: bool) -> void:
 	if _edit == null:
 		return
 	var e := _edit
 	_edit = null
 	if apply and is_instance_valid(_editing):
+		var changed: bool = _editing.label_name != e.text
 		_editing.label_name = e.text
-		_commit()
+		if changed:
+			_commit()
 	_editing = null
 	e.queue_free()
 

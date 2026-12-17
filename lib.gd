@@ -6,6 +6,7 @@ const OutputScript := preload("res://output.gd")
 const NandScript := preload("res://nand.gd")
 const CustomScript := preload("res://custom.gd")
 const JunctionScript := preload("res://junction.gd")
+const NoteScript := preload("res://note.gd")
 const Log := preload("res://log.gd")
 static var save_path := "user://components.json"   # overridable for tests
 
@@ -18,6 +19,7 @@ static func make(type: String) -> Node2D:
 		"output": n = OutputScript.new()
 		"nand": n = NandScript.new()
 		"junction": n = JunctionScript.new()
+		"note": n = NoteScript.new()
 		_:
 			if type.begins_with("custom:") and defs.has(type.substr(7)):
 				n = CustomScript.new()
@@ -32,6 +34,7 @@ static func prefix(type: String) -> String:
 		"output": return "O"
 		"nand": return "N"
 		"junction": return "J"
+		"note": return "T"
 	return "U"
 
 static func load_defs() -> void:
@@ -202,7 +205,7 @@ static func tree(names: Array) -> Array:
 const CLIP_APP := "electronics_simulator"
 const CLIP_MAX_CHARS := 2000000
 const CLIP_MAX_PARTS := 5000
-const BUILTIN_TYPES := ["source", "output", "nand", "junction"]
+const BUILTIN_TYPES := ["source", "output", "nand", "junction", "note"]
 
 static func _collect_used(def_name: String, used: Dictionary) -> void:
 	if used.has(def_name) or not defs.has(def_name):
@@ -341,6 +344,7 @@ static func pins_of_type(type: String) -> Dictionary:
 		"output": return {"in": ["in"], "out": [], "any": []}
 		"nand": return {"in": ["a", "b"], "out": ["out"], "any": []}
 		"junction": return {"in": [], "out": [], "any": ["io"]}
+		"note": return {"in": [], "out": [], "any": []}
 	var r := {"in": [], "out": [], "any": []}
 	if type.begins_with("custom:") and defs.has(type.substr(7)):
 		for p in defs[type.substr(7)].parts:
