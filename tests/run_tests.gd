@@ -1797,3 +1797,60 @@ func test_rename_persists() -> void:
 	Lib.load_defs()
 	check(Lib.defs.has("new") and not Lib.defs.has("old"), "stored under the new name")
 	main.free()
+
+func test_copy_paste_places_parts_at_the_mouse_with_wires() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	t.a.value = true
+	t.g.rotate_cw()
+	main._select_rect(Rect2(Vector2(60, 60), Vector2(220, 100)), false)   # A (100,100) and G (240,100)
+	main._copy_selection()
+	check(main._components().size() == 4, "copy adds nothing")
+	main._clear_selection()
+	main._paste_clipboard(Vector2(500, 400))
+	check(main._components().size() == 6, "paste adds two parts")
+	var pa: Node2D = main._sel.filter(func(c): return c.type_id == "source")[0]
+	var pg: Node2D = main._sel.filter(func(c): return c.type_id == "nand")[0]
+	check(pa.position == Vector2(500, 400) and pg.position == Vector2(640, 400), "top-left corner of the group lands on the (snapped) mouse (got %s, %s)" % [pa.position, pg.position])
+	check(pa.value and pg.quarter_turns == 1 and pa.label_name == "A", "value, rotation, label kept")
+	check(main._wires.connections.any(func(c): return c.from == pa and c.to == pg), "inner wire pasted")
+	check(main._sel.size() == 2 and not t.a.selected, "pasted parts are the selection")
+	main._paste_clipboard(Vector2(500, 400))
+	var again: Array = main._sel.filter(func(c): return c.type_id == "source")
+	check(again[0].position == Vector2(540, 440), "pasting at the same spot staggers the copy")
+	main._undo()
+	check(main._components().size() == 6, "paste is one undo step")
+	main.free()
+
+func test_cut_removes_and_paste_restores() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._select_rect(Rect2(Vector2(60, 60), Vector2(220, 100)), false)
+	main._cut_selection()
+	check(main._components().size() == 2, "cut removes the selection")
+	main._paste_clipboard(Vector2(100, 100))
+	check(main._components().size() == 4, "paste brings it back")
+	main.free()
+
+func test_paste_with_empty_clipboard_or_copy_with_no_selection_is_noop() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._paste_clipboard(Vector2(0, 0))
+	main._copy_selection()
+	main._paste_clipboard(Vector2(0, 0))
+	check(main._components().size() == 4, "nothing happened")
+	main.free()
+
+func test_copy_survives_clear_and_works_with_junction_wires() -> void:
+	var t := _wire_scene()
+	var main: Node2D = t.main
+	main._start_free_wire(Vector2(300, 100))   # split the wire with a junction
+	main._wires.preview = {}
+	main._select_rect(Rect2(Vector2(0, 0), Vector2(700, 300)), false)
+	var n: int = main._wires.connections.size()
+	main._copy_selection()
+	main._clear_grid()
+	main._paste_clipboard(Vector2(200, 200))
+	check(main._wires.connections.size() == n, "all wires pasted (%d of %d)" % [main._wires.connections.size(), n])
+	t.s.value = true
+	main.free()

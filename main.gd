@@ -644,36 +644,91 @@ func _delete_selection() -> void:
 	_wires.delete_selected()
 	_commit()
 
+## The selected components and the wires between them, as plain data (for copy and duplicate).
+func _selection_clip() -> Dictionary:
+	var idx := {}
+	var items := []
+	for c in _sel:
+		if not is_instance_valid(c):
+			continue
+		idx[c] = items.size()
+		items.append({"type": c.type_id, "name": c.label_name, "rot": c.quarter_turns,
+			"value": c.value if c.type_id == "source" else false, "pos": c.position})
+	var wires := []
+	for w in _wires.connections:
+		if idx.has(w.from) and idx.has(w.to):
+			wires.append({"a": idx[w.from], "fp": w.fp, "b": idx[w.to], "tp": w.tp, "mx": w.get("mx")})
+	return {"items": items, "wires": wires}
+
+## Adds the parts and wires of a clip with its positions shifted by `offset`, and selects them.
+func _paste_clip(clip: Dictionary, offset: Vector2) -> void:
+	var copies := []
+	for it in clip.items:
+		var n := Lib.make(it.type)
+		if n == null:
+			copies.append(null)
+			continue
+		n.label_name = it.name
+		n.set_quarter_turns(it.rot)
+		if it.type == "source":
+			n.value = it.value
+		add_child(n)
+		n.position = it.pos + offset
+		copies.append(n)
+	for w in clip.wires:
+		var a = copies[w.a]
+		var b = copies[w.b]
+		if a == null or b == null:
+			continue
+		var copy := {"from": a, "fp": w.fp, "to": b, "tp": w.tp}
+		if w.mx != null:
+			copy["mx"] = w.mx + offset.x
+		_wires.connections.append(copy)
+	_clear_selection()
+	_sel = copies.filter(func(c): return c != null)
+	for c in _sel:
+		c.selected = true
+	_commit()
+
 ## Copies the selected components (and the wires between them), offset by two cells.
 ## The copies become the new selection.
 func _duplicate_selection() -> void:
 	if _sel.is_empty():
 		return
-	var map := {}
-	var copies := []
-	for c in _sel:
-		var n := Lib.make(c.type_id)
-		if n == null:
-			continue
-		n.label_name = c.label_name
-		n.set_quarter_turns(c.quarter_turns)
-		if c.type_id == "source":
-			n.value = c.value
-		add_child(n)
-		n.position = c.position + Vector2(2, 2) * CELL
-		map[c] = n
-		copies.append(n)
-	for w in _wires.connections.duplicate():
-		if map.has(w.from) and map.has(w.to):
-			var copy := {"from": map[w.from], "fp": w.fp, "to": map[w.to], "tp": w.tp}
-			if w.has("mx"):
-				copy["mx"] = w.mx
-			_wires.connections.append(copy)
-	_clear_selection()
-	_sel = copies
-	for c in copies:
-		c.selected = true
-	_commit()
+	_paste_clip(_selection_clip(), Vector2(2, 2) * CELL)
+
+var _clipboard: Dictionary = {}
+var _paste_at := Vector2.INF
+var _paste_count := 0
+
+func _copy_selection() -> void:
+	if _sel.is_empty():
+		return
+	_clipboard = _selection_clip()
+	_paste_at = Vector2.INF
+	_toast("Copied %d part%s" % [_clipboard.items.size(), "" if _clipboard.items.size() == 1 else "s"], Color(0.5, 0.9, 0.6))
+
+func _cut_selection() -> void:
+	if _sel.is_empty():
+		return
+	_copy_selection()
+	_delete_selection()
+
+## Pastes the clipboard with its top-left corner at `at` (snapped to the grid). Pasting again at the
+## same spot staggers the copies by two cells so they don't pile up.
+func _paste_clipboard(at: Vector2) -> void:
+	if _clipboard.is_empty() or _clipboard.items.is_empty():
+		return
+	var corner := Vector2.INF
+	for it in _clipboard.items:
+		corner = Vector2(minf(corner.x, it.pos.x), minf(corner.y, it.pos.y)) if corner != Vector2.INF else it.pos
+	var target := _snap(at)
+	if target == _paste_at:
+		_paste_count += 1
+	else:
+		_paste_at = target
+		_paste_count = 0
+	_paste_clip(_clipboard, target - corner + Vector2(2, 2) * CELL * _paste_count)
 
 ## Starts a wire from nothing: from a new junction on empty space, or from a new junction
 ## inserted into the wire under the mouse. Returns false if a part is in the way.
@@ -812,6 +867,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			_redo()
 		else:
 			_undo()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and (event.ctrl_pressed or event.meta_pressed):
+		match event.keycode:
+			KEY_C:
+				_copy_selection()
+			KEY_X:
+				_cut_selection()
+			KEY_V:
+				_paste_clipboard(get_global_mouse_position())
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
