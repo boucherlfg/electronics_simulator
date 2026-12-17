@@ -406,7 +406,7 @@ func _spawn_main() -> Node2D:
 func test_main_scene_loads() -> void:
 	var main := _spawn_main()
 	check(main._wires != null, "main created the wires node")
-	check(main._palette_box.get_child_count() == 4 and main._custom_box.get_child_count() == 0, "palette has the 3 built-in parts and no saved ones")
+	check(main._palette_box.get_child_count() == 5 and main._custom_box.get_child_count() == 0, "palette has the 3 built-in parts and no saved ones")
 	main.free()
 
 func test_main_palette_lists_saved_components() -> void:

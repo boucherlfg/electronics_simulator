@@ -65,6 +65,14 @@ func _build_palette() -> void:
 	_add_palette_button("Digital source (drag me)", "source")
 	_add_palette_button("Output pin (drag me)", "output")
 	_add_palette_button("NAND gate (drag me)", "nand")
+	_wire_btn = Button.new()
+	_wire_btn.text = "Wire (click to toggle)"
+	_wire_btn.toggle_mode = true
+	_wire_btn.tooltip_text = "Wire mode (W): drag on empty space or on a wire to draw a wire. Esc leaves it."
+	_wire_btn.focus_mode = Control.FOCUS_NONE
+	_style_button(_wire_btn)
+	_wire_btn.toggled.connect(_set_wire_mode)
+	_palette_box.add_child(_wire_btn)
 	_custom_box = VBoxContainer.new()
 	_palette_box.add_child(_custom_box)
 	_rebuild_custom_palette()
@@ -148,14 +156,6 @@ func _build_sim_bar() -> void:
 	_style_button(_redo_btn)
 	_redo_btn.pressed.connect(_redo)
 	row.add_child(_redo_btn)
-	_wire_btn = Button.new()
-	_wire_btn.text = "Wire"
-	_wire_btn.toggle_mode = true
-	_wire_btn.tooltip_text = "Wire mode (W): drag on empty space or on a wire to draw a wire"
-	_wire_btn.focus_mode = Control.FOCUS_NONE
-	_style_button(_wire_btn)
-	_wire_btn.toggled.connect(_set_wire_mode)
-	row.add_child(_wire_btn)
 	var save := Button.new()
 	save.text = "Save as component"
 	save.focus_mode = Control.FOCUS_NONE
