@@ -1854,3 +1854,58 @@ func test_copy_survives_clear_and_works_with_junction_wires() -> void:
 	check(main._wires.connections.size() == n, "all wires pasted (%d of %d)" % [main._wires.connections.size(), n])
 	t.s.value = true
 	main.free()
+
+func test_clip_text_round_trip_between_sessions() -> void:
+	_build_not_def("NOT")
+	var main := _spawn_main()
+	var s := Lib.make("source"); s.label_name = "A"; s.position = Vector2(100, 100); s.value = true
+	var u := Lib.make("custom:NOT"); u.label_name = "U9"; u.position = Vector2(260, 100); u.set_quarter_turns(1)
+	var o := Lib.make("output"); o.label_name = "Q"; o.position = Vector2(420, 100)
+	main.add_child(s); main.add_child(u); main.add_child(o)
+	main._wires.connect_pins({"comp": s, "pin": "out"}, {"comp": u, "pin": u.pins().keys().filter(func(k): return k.begins_with("i_"))[0]})
+	main._select_rect(Rect2(Vector2(0, 0), Vector2(600, 300)), false)
+	var text: String = Lib.clip_to_text(main._selection_clip())
+	check(JSON.parse_string(text) is Dictionary and JSON.parse_string(text).defs.has("NOT"), "text is JSON and carries the used definition")
+	# a fresh session without the saved circuit
+	main._clear_grid()
+	Lib.defs = {}
+	check(main._paste_text(text, Vector2(200, 200)), "recognised as a circuit")
+	check(Lib.defs.has("NOT"), "missing saved circuit was added to the library")
+	var comps: Array = main._components()
+	check(comps.size() == 3, "three parts pasted (got %d)" % comps.size())
+	var pu: Array = comps.filter(func(c): return c.type_id == "custom:NOT")
+	check(pu.size() == 1 and pu[0].quarter_turns == 1 and pu[0].label_name == "U9", "saved part with rotation and name")
+	check(comps.filter(func(c): return c.type_id == "source")[0].value, "source value kept")
+	check(main._wires.connections.size() == 1, "wire kept")
+	main.free()
+
+func test_paste_text_rejects_garbage_safely() -> void:
+	var main := _spawn_main()
+	for bad in ["", "hello", "{", "[1,2]", "{\"app\":\"other\"}", "{\"app\":\"electronics_simulator\",\"items\":[1],\"wires\":[]}",
+			"{\"app\":\"electronics_simulator\",\"items\":[],\"wires\":[{\"a\":0,\"b\":5,\"fp\":\"x\",\"tp\":\"y\"}]}"]:
+		check(not main._paste_text(bad, Vector2.ZERO), "not accepted: %s" % bad.left(30))
+	check(main._components().is_empty(), "nothing added")
+	main.free()
+
+func test_paste_text_ignores_wires_to_missing_pins_and_unknown_types() -> void:
+	var main := _spawn_main()
+	var txt := '{"app":"electronics_simulator","version":1,"items":[{"type":"source","name":"A","pos":[0,0],"rot":0,"value":false},{"type":"output","name":"O","pos":[100,0],"rot":0},{"type":"warp_drive","name":"Z","pos":[0,100]},{"type":"custom:nope","name":"Y","pos":[0,200]}],"wires":[{"a":0,"fp":"out","b":1,"tp":"nonexistent"},{"a":0,"fp":"out","b":1,"tp":"in"},{"a":0,"fp":"out","b":2,"tp":"in"}],"defs":{}}'
+	check(main._paste_text(txt, Vector2(0, 0)), "accepted")
+	check(main._components().size() == 2, "unknown parts skipped (got %d)" % main._components().size())
+	check(main._wires.connections.size() == 1, "only the valid wire kept (got %d)" % main._wires.connections.size())
+	main.free()
+
+func test_merge_defs_rejects_cycles_and_missing_refs_and_keeps_existing() -> void:
+	var good := {"parts": [{"id": "0", "type": "output", "name": "Q", "pos": [0, 0], "rot": 0}], "wires": []}
+	Lib.defs = {"mine": good}
+	var r: Dictionary = Lib.merge_defs({"mine": {"parts": [], "wires": []}, "new": good})
+	check(r.err == "" and r.added == ["new"], "existing names are not overwritten")
+	check(Lib.defs.mine == good, "existing kept")
+	var loop_a := {"parts": [{"id": "0", "type": "custom:b", "name": "x", "pos": [0, 0]}], "wires": []}
+	var loop_b := {"parts": [{"id": "0", "type": "custom:a", "name": "x", "pos": [0, 0]}], "wires": []}
+	r = Lib.merge_defs({"a": loop_a, "b": loop_b})
+	check(r.err != "" and not Lib.defs.has("a") and not Lib.defs.has("b"), "cycle refused, nothing added")
+	r = Lib.merge_defs({"c": {"parts": [{"id": "0", "type": "custom:ghost", "name": "x", "pos": [0, 0]}], "wires": []}})
+	check(r.err != "" and not Lib.defs.has("c"), "missing reference refused")
+	r = Lib.merge_defs({"d": {"parts": [{"id": "0", "type": "bogus", "name": "x", "pos": [0, 0]}], "wires": []}})
+	check(r.err != "" and not Lib.defs.has("d"), "unknown part type refused")

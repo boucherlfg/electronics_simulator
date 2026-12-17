@@ -678,7 +678,7 @@ func _paste_clip(clip: Dictionary, offset: Vector2) -> void:
 	for w in clip.wires:
 		var a = copies[w.a]
 		var b = copies[w.b]
-		if a == null or b == null:
+		if a == null or b == null or not a.pins().has(w.fp) or not b.pins().has(w.tp):
 			continue
 		var copy := {"from": a, "fp": w.fp, "to": b, "tp": w.tp}
 		if w.mx != null:
@@ -705,6 +705,7 @@ func _copy_selection() -> void:
 	if _sel.is_empty():
 		return
 	_clipboard = _selection_clip()
+	DisplayServer.clipboard_set(Lib.clip_to_text(_clipboard))   # so it can be pasted as text elsewhere
 	_paste_at = Vector2.INF
 	_toast("Copied %d part%s" % [_clipboard.items.size(), "" if _clipboard.items.size() == 1 else "s"], Color(0.5, 0.9, 0.6))
 
@@ -717,10 +718,37 @@ func _cut_selection() -> void:
 ## Pastes the clipboard with its top-left corner at `at` (snapped to the grid). Pasting again at the
 ## same spot staggers the copies by two cells so they don't pile up.
 func _paste_clipboard(at: Vector2) -> void:
-	if _clipboard.is_empty() or _clipboard.items.is_empty():
+	_paste_clip_at(_clipboard, at)
+
+## Ctrl+V: a circuit on the system clipboard (as text) wins over the internal clipboard.
+## In the browser the clipboard is read asynchronously, so ask once and then wait for the answer.
+func _paste_from_system(at: Vector2) -> void:
+	if OS.has_feature("web"):
+		DisplayServer.clipboard_get()   # starts the asynchronous browser read; the text arrives a moment later
+		await get_tree().create_timer(0.2).timeout
+	if not _paste_text(DisplayServer.clipboard_get(), at):
+		_paste_clipboard(at)
+
+## Pastes a circuit given as text. Returns false if the text is not one of our circuits.
+func _paste_text(text: String, at: Vector2) -> bool:
+	var parsed: Dictionary = Lib.clip_from_text(text)
+	if parsed.clip.is_empty():
+		return false
+	var merged: Dictionary = Lib.merge_defs(parsed.defs)
+	if merged.err != "":
+		_toast(merged.err)
+		return true
+	if not merged.added.is_empty():
+		_rebuild_custom_palette()
+		_toast("Added %d saved circuit%s from the pasted text" % [merged.added.size(), "" if merged.added.size() == 1 else "s"], Color(0.5, 0.9, 0.6))
+	_paste_clip_at(parsed.clip, at)
+	return true
+
+func _paste_clip_at(clip: Dictionary, at: Vector2) -> void:
+	if clip.is_empty() or clip.items.is_empty():
 		return
 	var corner := Vector2.INF
-	for it in _clipboard.items:
+	for it in clip.items:
 		corner = Vector2(minf(corner.x, it.pos.x), minf(corner.y, it.pos.y)) if corner != Vector2.INF else it.pos
 	var target := _snap(at)
 	if target == _paste_at:
@@ -728,7 +756,7 @@ func _paste_clipboard(at: Vector2) -> void:
 	else:
 		_paste_at = target
 		_paste_count = 0
-	_paste_clip(_clipboard, target - corner + Vector2(2, 2) * CELL * _paste_count)
+	_paste_clip(clip, target - corner + Vector2(2, 2) * CELL * _paste_count)
 
 ## Starts a wire from nothing: from a new junction on empty space, or from a new junction
 ## inserted into the wire under the mouse. Returns false if a part is in the way.
@@ -875,7 +903,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_X:
 				_cut_selection()
 			KEY_V:
-				_paste_clipboard(get_global_mouse_position())
+				_paste_from_system(get_global_mouse_position())
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:

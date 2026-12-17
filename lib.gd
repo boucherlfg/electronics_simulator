@@ -193,3 +193,118 @@ static func tree(names: Array) -> Array:
 			level = folder.children
 		level.append({"type": "item", "name": full, "label": parts[parts.size() - 1]})
 	return root
+
+# ---------- clipboard text ----------
+
+const CLIP_APP := "electronics_simulator"
+const CLIP_MAX_CHARS := 2000000
+const CLIP_MAX_PARTS := 5000
+const BUILTIN_TYPES := ["source", "output", "nand", "junction"]
+
+static func _collect_used(def_name: String, used: Dictionary) -> void:
+	if used.has(def_name) or not defs.has(def_name):
+		return
+	used[def_name] = true
+	for p in defs[def_name].parts:
+		if p.type.begins_with("custom:"):
+			_collect_used(p.type.substr(7), used)
+
+## Serializes a clip ({items, wires}, see main._selection_clip) to JSON text, including the full
+## definitions of every saved circuit it uses so it can be pasted on a machine that lacks them.
+static func clip_to_text(clip: Dictionary) -> String:
+	var used := {}
+	var items := []
+	for it in clip.items:
+		if it.type.begins_with("custom:"):
+			_collect_used(it.type.substr(7), used)
+		items.append({"type": it.type, "name": it.name, "rot": it.rot, "value": it.value, "pos": [it.pos.x, it.pos.y]})
+	var out_defs := {}
+	for n in used:
+		out_defs[n] = defs[n]
+	return JSON.stringify({"app": CLIP_APP, "version": 1, "items": items, "wires": clip.wires, "defs": out_defs}, "", false)
+
+static func _is_num(v) -> bool:
+	return v is float or v is int
+
+static func _valid_def(d) -> bool:
+	if not (d is Dictionary and d.get("parts") is Array and d.get("wires") is Array):
+		return false
+	var ids := {}
+	for p in d.parts:
+		if not (p is Dictionary and p.get("id") is String and p.get("type") is String and p.get("name") is String \
+				and p.get("pos") is Array and p.pos.size() == 2 and _is_num(p.pos[0]) and _is_num(p.pos[1])):
+			return false
+		if p.has("rot") and not _is_num(p.rot):
+			return false
+		ids[p.id] = true
+	for w in d.wires:
+		if not (w is Array and w.size() == 4 and w[0] is String and w[1] is String and w[2] is String and w[3] is String \
+				and ids.has(w[0]) and ids.has(w[2])):
+			return false
+	return true
+
+## Parses clipboard text. Returns {err, clip, defs}; `clip` is empty (and err set) when the text is
+## not a circuit of ours. Nothing is added to the library here (see merge_defs).
+static func clip_from_text(text: String) -> Dictionary:
+	var fail := func(msg: String): return {"err": msg, "clip": {}, "defs": {}}
+	var t := text.strip_edges()
+	if t.length() > CLIP_MAX_CHARS or not t.begins_with("{"):
+		return fail.call("not a circuit")
+	var d = JSON.parse_string(t)
+	if not (d is Dictionary and d.get("app") == CLIP_APP and d.get("items") is Array and d.get("wires") is Array):
+		return fail.call("not a circuit")
+	if d.items.size() > CLIP_MAX_PARTS or d.wires.size() > CLIP_MAX_PARTS * 4:
+		return fail.call("circuit too large")
+	var items := []
+	for it in d.items:
+		if not (it is Dictionary and it.get("type") is String and it.get("name") is String and it.get("pos") is Array \
+				and it.pos.size() == 2 and _is_num(it.pos[0]) and _is_num(it.pos[1]) and _is_num(it.get("rot", 0))):
+			return fail.call("malformed circuit")
+		items.append({"type": it.type, "name": it.name, "rot": int(it.get("rot", 0)), "value": it.get("value") == true,
+			"pos": Vector2(it.pos[0], it.pos[1])})
+	var wires := []
+	for w in d.wires:
+		if not (w is Dictionary and _is_num(w.get("a")) and _is_num(w.get("b")) and w.get("fp") is String and w.get("tp") is String):
+			return fail.call("malformed circuit")
+		var a := int(w.a)
+		var b := int(w.b)
+		if a < 0 or b < 0 or a >= items.size() or b >= items.size():
+			return fail.call("malformed circuit")
+		wires.append({"a": a, "fp": w.fp, "b": b, "tp": w.tp, "mx": w.mx if _is_num(w.get("mx")) else null})
+	var in_defs := {}
+	var raw_defs = d.get("defs", {})
+	if not raw_defs is Dictionary:
+		return fail.call("malformed circuit")
+	for n in raw_defs:
+		if normalize_name(n) != n or n == "" or not _valid_def(raw_defs[n]):
+			return fail.call("malformed circuit")
+		in_defs[n] = raw_defs[n]
+	return {"err": "", "clip": {"items": items, "wires": wires}, "defs": in_defs}
+
+## Adds the circuits in `incoming` that are not in the library yet (existing names win).
+## Everything they refer to must resolve and they must not contain themselves.
+## Returns {err, added}; on error nothing is added.
+static func merge_defs(incoming: Dictionary) -> Dictionary:
+	var added := []
+	for n in incoming:
+		if not defs.has(n):
+			defs[n] = incoming[n]
+			added.append(n)
+	var err := ""
+	for n in added:
+		for p in defs[n].parts:
+			var ty: String = p.type
+			if ty.begins_with("custom:"):
+				if not defs.has(ty.substr(7)):
+					err = "'%s' needs a circuit that is missing ('%s')." % [n, ty.substr(7)]
+			elif not BUILTIN_TYPES.has(ty):
+				err = "'%s' contains an unknown part." % n
+		if err == "" and _uses(n, n, {}):
+			err = "'%s' contains itself." % n
+	if err != "":
+		for n in added:
+			defs.erase(n)
+		return {"err": err, "added": []}
+	if not added.is_empty():
+		save_defs()
+	return {"err": "", "added": added}
