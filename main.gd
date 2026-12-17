@@ -14,6 +14,12 @@ var _wires: Node2D
 var _sim_refresh: Callable
 const PIN_RADIUS := 10.0
 var _dragged: Node2D = null
+var _sel: Array = []          # selected components
+var _boxing := false          # rubber-band selection in progress
+var _box_add := false
+var _box_start := Vector2.ZERO
+var _box_screen := Vector2.ZERO
+var _overlay: Node2D
 var _grab_offset := Vector2.ZERO
 var _press_screen := Vector2.ZERO
 var _moved := false
@@ -26,6 +32,9 @@ func _ready() -> void:
 	_wires = Node2D.new()
 	_wires.set_script(preload("res://wires.gd"))
 	add_child(_wires)
+	_overlay = Node2D.new()
+	_overlay.set_script(preload("res://overlay.gd"))
+	add_child(_overlay)
 	Lib.load_defs()
 	_build_palette()
 	_build_info()
@@ -158,6 +167,7 @@ func _build_sim_bar() -> void:
 	refresh.call()
 
 func _process(_delta: float) -> void:
+	_sel = _sel.filter(func(c): return is_instance_valid(c) and not c.is_queued_for_deletion())
 	if _sim_refresh.is_valid():
 		_sim_refresh.call()
 
@@ -307,6 +317,7 @@ func _on_palette_down(type: String) -> void:
 	_counters[type] = _counters.get(type, 0) + 1
 	s.label_name = "%s%d" % [Lib.prefix(type), _counters[type]]
 	s.position = _snap(get_global_mouse_position())
+	_select_only(s)
 	_begin_drag(s, Vector2.ZERO, true)
 
 func _begin_drag(s: Node2D, offset: Vector2, is_new: bool) -> void:
@@ -319,39 +330,114 @@ func _begin_drag(s: Node2D, offset: Vector2, is_new: bool) -> void:
 func _over_palette() -> bool:
 	return _palette.get_global_rect().grow(8).has_point(get_viewport().get_mouse_position())
 
+# ---------- selection ----------
+
+func _clear_selection() -> void:
+	for c in _sel:
+		if is_instance_valid(c):
+			c.selected = false
+	_sel = []
+	_wires.selected = []
+
+func _select_only(c: Node2D) -> void:
+	_clear_selection()
+	_sel = [c]
+	c.selected = true
+
+func _toggle_select(c: Node2D) -> void:
+	if _sel.has(c):
+		_sel.erase(c)
+		c.selected = false
+	else:
+		_sel.append(c)
+		c.selected = true
+
+## Select every component whose body touches `world_rect`. `add` keeps the current selection.
+func _select_rect(world_rect: Rect2, add: bool) -> void:
+	var r := world_rect.abs()
+	if not add:
+		_clear_selection()
+	for c in _components():
+		var h: Vector2 = c.rot_half()
+		if r.intersects(Rect2(c.position - h, h * 2.0)) and not _sel.has(c):
+			_sel.append(c)
+			c.selected = true
+
+func _move_selected(delta: Vector2) -> void:
+	for c in _sel:
+		c.position += delta
+
+func _delete_selection() -> void:
+	for c in _sel:
+		if is_instance_valid(c):
+			_wires.remove_for(c)
+			c.queue_free()
+	_sel = []
+	_wires.delete_selected()
+
+## Copies the selected components (and the wires between them), offset by two cells.
+## The copies become the new selection.
+func _duplicate_selection() -> void:
+	if _sel.is_empty():
+		return
+	var map := {}
+	var copies := []
+	for c in _sel:
+		var n := Lib.make(c.type_id)
+		if n == null:
+			continue
+		n.label_name = c.label_name
+		n.set_quarter_turns(c.quarter_turns)
+		if c.type_id == "source":
+			n.value = c.value
+		add_child(n)
+		n.position = c.position + Vector2(2, 2) * CELL
+		map[c] = n
+		copies.append(n)
+	for w in _wires.connections.duplicate():
+		if map.has(w.from) and map.has(w.to):
+			_wires.connections.append({"from": map[w.from], "fp": w.fp, "to": map[w.to], "tp": w.tp})
+	_clear_selection()
+	_sel = copies
+	for c in copies:
+		c.selected = true
+
+func _top_component_at(wp: Vector2) -> Node2D:
+	var kids := get_children()
+	kids.reverse()   # topmost = last added
+	for c in kids:
+		if c.is_in_group("components") and c.hit(wp):
+			return c
+	return null
+
+## What R and E act on: the selection, or else the part under the mouse.
+func _targets() -> Array:
+	if not _sel.is_empty():
+		return _sel.duplicate()
+	var c := _top_component_at(get_global_mouse_position())
+	return [c] if c != null else []
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		_finish_rename(false)
-	if event is InputEventKey and event.pressed and not event.echo \
-			and (event.keycode == KEY_DELETE or event.keycode == KEY_BACKSPACE):
-		var mp := get_global_mouse_position()
-		var all := get_children()
-		all.reverse()
-		for c in all:
-			if c.is_in_group("components") and c.hit(mp):
-				_wires.remove_for(c)
-				c.queue_free()
-				break
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R:
-		var rp := get_global_mouse_position()
-		var rall := get_children()
-		rall.reverse()
-		for c in rall:
-			if c.is_in_group("components") and c.hit(rp):
-				c.rotate_cw()
-				break
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_E:
-		var mp := get_global_mouse_position()
-		var all := get_children()
-		all.reverse()
-		for c in all:
-			if c.is_in_group("components") and c.hit(mp):
-				if c.type_id.begins_with("custom:"):
-					_decompose(c)
-				break
+		_clear_selection()
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_DELETE, KEY_BACKSPACE:
+				_delete_selection()
+			KEY_D:
+				_duplicate_selection()
+			KEY_R:
+				for c in _targets():
+					c.rotate_cw()
+			KEY_E:
+				for c in _targets():
+					if c.type_id.begins_with("custom:"):
+						_sel.erase(c)
+						_decompose(c)
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var wp := get_global_mouse_position()
-		# topmost = last added
+		var ctrl: bool = event.ctrl_pressed or event.meta_pressed
 		var kids := get_children()
 		kids.reverse()
 		for c in kids:
@@ -363,11 +449,33 @@ func _unhandled_input(event: InputEvent) -> void:
 			if not pin.is_empty():
 				_wires.preview = pin
 				return
-		for c in kids:
-			if c.is_in_group("components") and c.hit(wp):
-				_begin_drag(c, c.position - wp, false)
-				move_child(c, -1)
-				break
+		var comp := _top_component_at(wp)
+		if comp != null:
+			if ctrl:
+				_toggle_select(comp)
+				return
+			if not _sel.has(comp):
+				_select_only(comp)
+			move_child(comp, -1)
+			_begin_drag(comp, comp.position - wp, false)
+			return
+		var wire: Dictionary = _wires.wire_at(wp)
+		if not wire.is_empty():
+			if ctrl:
+				if _wires.selected.has(wire):
+					_wires.selected.erase(wire)
+				else:
+					_wires.selected.append(wire)
+			else:
+				_clear_selection()
+				_wires.selected = [wire]
+			return
+		# empty space: start a rubber-band selection
+		_boxing = true
+		_box_add = ctrl
+		_box_start = wp
+		_box_screen = get_viewport().get_mouse_position()
+		_overlay.rect = Rect2(wp, Vector2.ZERO)
 
 # _input runs before the GUI, so drag motion/release work even over the palette.
 func _input(event: InputEvent) -> void:
@@ -386,6 +494,21 @@ func _input(event: InputEvent) -> void:
 				_wires.connect_pins(_wires.preview, pin)
 			_wires.preview = {}
 		return
+	if _boxing:
+		if event is InputEventMouseMotion:
+			var screen := get_viewport().get_mouse_position()
+			if not _overlay.active and screen.distance_to(_box_screen) > CLICK_SLOP:
+				_overlay.active = true
+			if _overlay.active:
+				_overlay.rect = Rect2(_box_start, get_global_mouse_position() - _box_start)
+		elif event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			if _overlay.active:
+				_select_rect(_overlay.rect, _box_add)
+			elif not _box_add:
+				_clear_selection()   # plain click on empty space
+			_overlay.active = false
+			_boxing = false
+		return
 	if _dragged == null:
 		return
 	if event is InputEventMouseMotion:
@@ -393,13 +516,14 @@ func _input(event: InputEvent) -> void:
 		if not _moved and screen.distance_to(_press_screen) > CLICK_SLOP:
 			_moved = true
 		if _moved:
-			_dragged.position = _snap(get_global_mouse_position() + _grab_offset)
+			var target := _snap(get_global_mouse_position() + _grab_offset)
+			_move_selected(target - _dragged.position)
 	elif event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if not _moved:
 			_dragged.toggle()
+			_select_only(_dragged)   # a plain click on a group member selects just that part
 		elif _over_palette():
-			_wires.remove_for(_dragged)
-			_dragged.queue_free()   # dropped back on the palette: delete
+			_delete_selection()   # dropped on the palette: delete what was dragged
 		_dragged = null
 
 func _start_rename(s: Node2D) -> void:
@@ -430,6 +554,7 @@ func _components() -> Array:
 	return get_children().filter(func(c): return c.is_in_group("components") and not c.is_queued_for_deletion())
 
 func _clear_grid() -> void:
+	_clear_selection()
 	for c in _components():
 		c.queue_free()
 	_wires.connections = []

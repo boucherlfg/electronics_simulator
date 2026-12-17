@@ -7,7 +7,7 @@ const HOVER_DIST := 6.0
 
 var connections: Array = []
 var preview: Dictionary = {}   # {comp, pin} while the user drags a new wire
-var _hover := -1
+var selected: Array = []   # selected connections (dictionaries from `connections`)
 
 var tick := 0
 var running := true
@@ -46,16 +46,20 @@ func _dist_to_wire(p: Vector2, pts: PackedVector2Array) -> float:
 		best = minf(best, p.distance_to(q))
 	return best
 
-func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo \
-			and (event.keycode == KEY_DELETE or event.keycode == KEY_BACKSPACE) \
-			and _hover >= 0 and _hover < connections.size():
-		var mp := get_global_mouse_position()
-		for comp in get_tree().get_nodes_in_group("components"):
-			if comp.hit(mp):
-				return   # the component under the mouse gets deleted instead
-		connections.remove_at(_hover)
-		_hover = -1
+## The connection under a world position, or {} if none.
+func wire_at(wp: Vector2) -> Dictionary:
+	var best := HOVER_DIST / get_canvas_transform().x.x
+	var found := {}
+	for c in connections:
+		var d := _dist_to_wire(wp, _wire_points(c))
+		if d < best:
+			best = d
+			found = c
+	return found
+
+func delete_selected() -> void:
+	connections = connections.filter(func(c): return not selected.has(c))
+	selected = []
 
 ## Advance the simulation by one tick: every delayed part (gates and saved components) reads
 ## the levels from the previous tick, then all of them switch together.
@@ -97,6 +101,7 @@ func update_instant() -> void:
 
 func _process(_delta: float) -> void:
 	connections = connections.filter(func(c): return is_instance_valid(c.from) and is_instance_valid(c.to))
+	selected = selected.filter(func(c): return connections.has(c))
 	if running:
 		_accum += _delta * rate
 		var n := 0
@@ -106,22 +111,14 @@ func _process(_delta: float) -> void:
 			n += 1
 		_accum = minf(_accum, 1.0)
 	update_instant()
-	var mp := get_global_mouse_position()
-	_hover = -1
-	var best := HOVER_DIST / get_canvas_transform().x.x
-	for i in connections.size():
-		var d := _dist_to_wire(mp, _wire_points(connections[i]))
-		if d < best:
-			best = d
-			_hover = i
 	queue_redraw()
 
 func _draw() -> void:
 	for i in connections.size():
 		var c: Dictionary = connections[i]
 		var col := Color(0.25, 0.85, 0.4) if c.from.out_value(c.fp) else Color(0.6, 0.65, 0.7)
-		if i == _hover:
-			col = Color(1, 0.4, 0.4)
+		if selected.has(c):
+			draw_polyline(_wire_points(c), Color(1.0, 0.9, 0.3, 0.5), 6.0)
 		draw_polyline(_wire_points(c), col, 2.0)
 	if not preview.is_empty() and is_instance_valid(preview.comp):
 		var m := get_global_mouse_position()

@@ -687,3 +687,143 @@ func test_press_without_leaving_places_nothing() -> void:
 	main._palette_press("custom:A", main._palette_box.get_child(3))
 	check(main._components().is_empty(), "pressing a palette button alone does not place a part")
 	main.free()
+
+# ---------- selection, group move, delete, duplicate ----------
+
+func _main_with_parts() -> Dictionary:
+	var main := _spawn_main()
+	var a := Lib.make("source"); a.label_name = "A"; a.position = Vector2(100, 100)
+	var g := Lib.make("nand");   g.label_name = "G"; g.position = Vector2(240, 100)
+	var o := Lib.make("output"); o.label_name = "O"; o.position = Vector2(400, 100)
+	var far := Lib.make("source"); far.label_name = "F"; far.position = Vector2(100, 400)
+	for n in [a, g, o, far]:
+		main.add_child(n)
+	main._wires.connect_pins({"comp": a, "pin": "out"}, {"comp": g, "pin": "a"})
+	main._wires.connect_pins({"comp": g, "pin": "out"}, {"comp": o, "pin": "in"})
+	return {"main": main, "a": a, "g": g, "o": o, "far": far}
+
+func test_select_only_and_toggle() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._select_only(t.a)
+	check(main._sel == [t.a] and t.a.selected, "select only A")
+	main._select_only(t.g)
+	check(main._sel == [t.g] and not t.a.selected and t.g.selected, "selecting G deselects A")
+	main._toggle_select(t.a)
+	check(main._sel.size() == 2 and t.a.selected, "ctrl-click adds A")
+	main._toggle_select(t.g)
+	check(main._sel == [t.a] and not t.g.selected, "ctrl-click removes G")
+	main.free()
+
+func test_rectangle_select() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._select_rect(Rect2(Vector2(60, 60), Vector2(220, 100)), false)   # covers A and G
+	check(main._sel.size() == 2 and t.a.selected and t.g.selected and not t.o.selected, "rectangle selects A and G")
+	main._select_rect(Rect2(Vector2(380, 80), Vector2(60, 40)), true)    # ctrl+rect adds O
+	check(main._sel.size() == 3 and t.o.selected and t.a.selected, "ctrl+rectangle adds O and keeps the rest")
+	main._select_rect(Rect2(Vector2(80, 380), Vector2(40, 40)), false)   # plain rect replaces
+	check(main._sel == [t.far] and not t.a.selected, "plain rectangle replaces the selection")
+	main._select_rect(Rect2(Vector2(440, 440), Vector2(-60, -60)), false)   # negative size is fine
+	check(main._sel.is_empty(), "rectangle over nothing selects nothing")
+	main.free()
+
+func test_rectangle_select_works_in_any_drag_direction() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._select_rect(Rect2(Vector2(280, 160), Vector2(-220, -100)), false)   # dragged bottom-right -> top-left
+	check(main._sel.size() == 2, "reverse-drawn rectangle selects A and G")
+	main.free()
+
+func test_group_move_keeps_layout() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._select_rect(Rect2(Vector2(60, 60), Vector2(220, 100)), false)
+	main._move_selected(Vector2(40, 60))
+	check(t.a.position == Vector2(140, 160) and t.g.position == Vector2(280, 160), "selected parts moved together")
+	check(t.o.position == Vector2(400, 100) and t.far.position == Vector2(100, 400), "unselected parts stay")
+	main.free()
+
+func test_delete_removes_selection_and_its_wires_only() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._select_only(t.g)
+	main._delete_selection()
+	var left: Array = main._components().filter(func(c): return c != t.g)
+	check(main._components().size() == 3, "only the selected part was deleted")
+	check(main._wires.connections.is_empty(), "both wires touching G are gone")
+	check(main._sel.is_empty(), "selection cleared")
+	main.free()
+
+func test_delete_does_nothing_without_selection() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._delete_selection()
+	check(main._components().size() == 4 and main._wires.connections.size() == 2, "nothing selected -> nothing deleted")
+	main.free()
+
+func test_delete_group() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._select_rect(Rect2(Vector2(60, 60), Vector2(400, 100)), false)   # A, G, O
+	main._delete_selection()
+	check(main._components().size() == 1 and main._components()[0] == t.far, "whole group deleted, far part remains")
+	check(main._wires.connections.is_empty(), "wires of deleted parts are gone")
+	main.free()
+
+func test_wire_selection_and_delete() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	var w: Dictionary = main._wires.wire_at(Vector2(300, 100))   # on the G -> O wire
+	check(not w.is_empty() and w.from == t.g, "wire_at finds the G->O wire")
+	check(main._wires.wire_at(Vector2(300, 300)).is_empty(), "no wire in empty space")
+	main._wires.selected = [w]
+	main._delete_selection()
+	check(main._wires.connections.size() == 1, "selected wire deleted")
+	check(main._components().size() == 4, "parts untouched")
+	main.free()
+
+func test_duplicate_copies_parts_wires_and_selects_copies() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	t.a.value = true
+	t.g.rotate_cw()
+	main._select_rect(Rect2(Vector2(60, 60), Vector2(220, 100)), false)   # A and G (the A->G wire is inside)
+	main._duplicate_selection()
+	check(main._components().size() == 6, "two parts added")
+	check(main._sel.size() == 2 and not t.a.selected and not t.g.selected, "selection moved to the copies")
+	var copy_a: Node2D = main._sel.filter(func(c): return c.type_id == "source")[0]
+	var copy_g: Node2D = main._sel.filter(func(c): return c.type_id == "nand")[0]
+	check(copy_a.position == Vector2(140, 140) and copy_g.position == Vector2(280, 140), "copies offset by two cells")
+	check(copy_a.label_name == "A" and copy_g.quarter_turns == 1 and copy_a.value == true, "label, rotation and source value copied")
+	check(main._wires.connections.size() == 3, "wire between the selected parts copied, boundary wire not (got %d)" % main._wires.connections.size())
+	var copied: Array = main._wires.connections.filter(func(c): return c.from == copy_a and c.to == copy_g)
+	check(copied.size() == 1, "the copied wire connects the copies")
+	main._duplicate_selection()
+	check(main._components().size() == 8, "duplicating again works on the new selection")
+	main.free()
+
+func test_duplicate_without_selection_is_noop() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._duplicate_selection()
+	check(main._components().size() == 4, "nothing selected -> nothing duplicated")
+	main.free()
+
+func test_duplicate_saved_component() -> void:
+	_build_not_def("NOT")
+	var main := _spawn_main()
+	var u := Lib.make("custom:NOT")
+	main.add_child(u)
+	main._select_only(u)
+	main._duplicate_selection()
+	check(main._components().size() == 2 and main._sel[0].type_id == "custom:NOT", "saved components can be duplicated")
+	main.free()
+
+func test_clear_selection_on_clear_grid() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._select_only(t.a)
+	main._clear_grid()
+	check(main._sel.is_empty(), "clearing the grid clears the selection")
+	main.free()

@@ -6,6 +6,10 @@ const IN_COLOR := Color(0.35, 0.7, 1.0)
 const OUT_COLOR := Color(1.0, 0.6, 0.2)
 
 var value := false
+var selected := false:
+	set(v):
+		selected = v
+		queue_redraw()
 var quarter_turns := 0   # rotation in 90-degree steps, clockwise
 var type_id := ""   # e.g. "nand" or "custom:<name>"
 var half := Vector2(20.0, 20.0)   # half-size of the body (world units)
@@ -92,6 +96,8 @@ func draw_local_text(text: String, local_pos: Vector2, size: int, col: Color, an
 	draw_aligned_text(text, local_pos.rotated(rotation), size, col, anchor)
 
 func draw_name() -> void:
+	if selected:
+		draw_rect(Rect2(-half - Vector2(8, 8), half * 2.0 + Vector2(16, 16)), Color(1.0, 0.9, 0.3), false, 2.0)
 	if label_name != "":
 		draw_aligned_text(label_name, Vector2(0.0, top_extent() - 12.0), 16, Color(0.85, 0.9, 1.0))
 
