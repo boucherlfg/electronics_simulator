@@ -407,7 +407,7 @@ func _spawn_main() -> Node2D:
 func test_main_scene_loads() -> void:
 	var main := _spawn_main()
 	check(main._wires != null, "main created the wires node")
-	check(main._palette_box.get_child_count() == 6 and main._custom_box.get_child_count() == 0, "palette has the 4 built-in parts (+wire, +saved box) and no saved ones")
+	check(main._palette_box.get_child_count() == 7 and main._custom_box.get_child_count() == 0, "palette has the 4 built-in parts (+wire, +saved box) and no saved ones")
 	main.free()
 
 func test_main_palette_lists_saved_components() -> void:
@@ -2304,4 +2304,149 @@ func test_note_survives_save_copy_undo_and_ignores_simulation() -> void:
 	main._select_only(t)
 	var back := Lib.clip_from_text(Lib.clip_to_text(main._selection_clip()))
 	check(back.err == "" and back.clip.items.size() == 1 and back.clip.items[0].name == "hello\nworld", "a note copies through clipboard text (%s)" % back.err)
+	main.free()
+
+
+# ---------- hex signals ----------
+
+func _hexpin(c: Node2D, p: String) -> Dictionary:
+	return {"comp": c, "pin": p}
+
+func test_hex_source_counts_and_drives_hex_output() -> void:
+	var s := mk("hexsource", "H")
+	var o := mk("hexoutput", "X")
+	check(wires.connect_pins(_hexpin(s, "out"), _hexpin(o, "in")) == "", "hex source -> hex output is allowed")
+	for v in 16:
+		check(s.value == v, "hex source shows %d" % v)
+		tick()
+		check(o.value == v, "hex output follows %d (got %s)" % [v, str(o.value)])
+		s.toggle()
+	check(s.value == 0, "hex source wraps from F back to 0")
+
+func test_hex_and_bit_pins_cannot_be_joined() -> void:
+	var hs := mk("hexsource", "H")
+	var bs := mk("source", "B")
+	var ho := mk("hexoutput", "X")
+	var bo := mk("output", "Q")
+	var n := mk("nand", "N")
+	check(wires.connect_pins(_hexpin(hs, "out"), _hexpin(bo, "in")) != "", "hex source -> 1-bit output refused")
+	check(wires.connect_pins(_hexpin(bs, "out"), _hexpin(ho, "in")) != "", "1-bit source -> hex output refused")
+	check(wires.connect_pins(_hexpin(hs, "out"), _hexpin(n, "a")) != "", "hex source -> NAND input refused")
+	check(wires.connections.is_empty(), "nothing was connected")
+	# a junction takes the width of what it is joined to
+	var j := mk("junction")
+	check(wires.connect_pins(_hexpin(hs, "out"), _hexpin(j, "io")) == "", "hex source -> junction ok")
+	check(wires.connect_pins(_hexpin(j, "io"), _hexpin(ho, "in")) == "", "junction -> hex output ok")
+	check(wires.connect_pins(_hexpin(j, "io"), _hexpin(bo, "in")) != "", "that junction can't feed a 1-bit pin")
+	var j2 := mk("junction")
+	check(wires.connect_pins(_hexpin(bs, "out"), _hexpin(j2, "io")) == "", "1-bit source -> junction ok")
+	check(wires.connect_pins(_hexpin(j2, "io"), _hexpin(bo, "in")) == "", "junction -> 1-bit output ok")
+	check(wires.connect_pins(_hexpin(j2, "io"), _hexpin(ho, "in")) != "", "that junction can't feed a hex pin")
+	check(wires.connect_pins(_hexpin(j, "io"), _hexpin(j2, "io")) != "", "a hex net and a 1-bit net can't be merged")
+
+func test_hex_to_binary_and_back() -> void:
+	var hs := mk("hexsource", "H")
+	var h2b := mk("hex2bin", "C1")
+	var b2h := mk("bin2hex", "C2")
+	var ho := mk("hexoutput", "X")
+	var bits := []
+	check(wires.connect_pins(_hexpin(hs, "out"), _hexpin(h2b, "in")) == "", "hex -> converter in")
+	for i in 4:
+		var o := mk("output", "b%d" % i)
+		bits.append(o)
+		check(wires.connect_pins(_hexpin(h2b, "b%d" % i), _hexpin(o, "in")) == "", "converter b%d -> output" % i)
+		check(wires.connect_pins(_hexpin(h2b, "b%d" % i), _hexpin(b2h, "b%d" % i)) == "", "converter b%d -> bin2hex" % i)
+	check(wires.connect_pins(_hexpin(b2h, "out"), _hexpin(ho, "in")) == "", "bin2hex -> hex output")
+	check(wires.connect_pins(_hexpin(hs, "out"), _hexpin(b2h, "b0")) != "", "hex into a 1-bit converter pin refused")
+	for v in 16:
+		hs.value = v
+		tick()
+		var got := 0
+		for i in 4:
+			if bits[i].value:
+				got |= 1 << i
+		check(got == v, "hex %X -> bits %d" % [v, got])
+		check(ho.value == v, "round trip %X (got %s)" % [v, str(ho.value)])
+
+func test_binary_to_hex_with_sources() -> void:
+	var b2h := mk("bin2hex", "C")
+	var ho := mk("hexoutput", "X")
+	wires.connect_pins(_hexpin(b2h, "out"), _hexpin(ho, "in"))
+	var ss := []
+	for i in 4:
+		var s := mk("source", "B%d" % i)
+		ss.append(s)
+		wires.connect_pins(_hexpin(s, "out"), _hexpin(b2h, "b%d" % i))
+	for v in 16:
+		for i in 4:
+			ss[i].value = (v >> i) & 1 == 1
+		tick()
+		check(ho.value == v, "bits %d -> hex %X (got %s)" % [v, v, str(ho.value)])
+
+func test_saved_circuit_with_hex_ports() -> void:
+	# a circuit with a hex input going through hex2bin, inverting bit 0 and back, to a hex output
+	var main := _spawn_main()
+	main._clear_grid()
+	var hs := Lib.make("hexsource"); hs.label_name = "IN"; hs.position = Vector2(0, 0)
+	var h2b := Lib.make("hex2bin"); h2b.position = Vector2(200, 0)
+	var inv := Lib.make("nand"); inv.position = Vector2(340, -60)
+	var b2h := Lib.make("bin2hex"); b2h.position = Vector2(500, 0)
+	var ho := Lib.make("hexoutput"); ho.label_name = "OUT"; ho.position = Vector2(660, 0)
+	for p in [hs, h2b, inv, b2h, ho]:
+		main.add_child(p)
+	var w: Node2D = main._wires
+	check(w.connect_pins(_hexpin(hs, "out"), _hexpin(h2b, "in")) == "", "wire hex")
+	check(w.connect_pins(_hexpin(h2b, "b0"), _hexpin(inv, "a")) == "", "b0 to nand a")
+	check(w.connect_pins(_hexpin(h2b, "b0"), _hexpin(inv, "b")) == "", "b0 to nand b")
+	check(w.connect_pins(_hexpin(inv, "out"), _hexpin(b2h, "b0")) == "", "nand to bin2hex b0")
+	for i in range(1, 4):
+		check(w.connect_pins(_hexpin(h2b, "b%d" % i), _hexpin(b2h, "b%d" % i)) == "", "b%d through" % i)
+	check(w.connect_pins(_hexpin(b2h, "out"), _hexpin(ho, "in")) == "", "wire hex out")
+	check(main._save_component("HEX/FLIP0") == "", "saved")
+	var u := Lib.make("custom:HEX/FLIP0")
+	check(u.pins()["i_IN"].bits == 4 and u.pins()["o_OUT"].bits == 4, "saved ports are hex (4 bits)")
+	u.free()
+	# use it: place an instance between a hex source and hex output
+	main._clear_grid()
+	var s2 := Lib.make("hexsource"); main.add_child(s2)
+	var inst := Lib.make("custom:HEX/FLIP0"); main.add_child(inst)
+	var o2 := Lib.make("hexoutput"); main.add_child(o2)
+	var bs := Lib.make("source"); main.add_child(bs)
+	check(main._wires.connect_pins(_hexpin(s2, "out"), _hexpin(inst, "i_IN")) == "", "hex source -> saved hex input")
+	check(main._wires.connect_pins(_hexpin(inst, "o_OUT"), _hexpin(o2, "in")) == "", "saved hex output -> hex output")
+	check(main._wires.connect_pins(_hexpin(bs, "out"), _hexpin(inst, "i_IN")) != "", "1-bit source -> saved hex input refused")
+	for v in 16:
+		s2.value = v
+		for t in 4:
+			main._wires.step()
+			main._wires.update_instant()
+		check(o2.value == (v ^ 1), "FLIP0 of %X is %X (got %s)" % [v, v ^ 1, str(o2.value)])
+	main.free()
+
+func test_hex_values_survive_copy_and_undo_snapshots() -> void:
+	var main := _spawn_main()
+	main._clear_grid()
+	var hs := Lib.make("hexsource"); hs.label_name = "H"; hs.value = 11
+	main.add_child(hs)
+	main._select_only(hs)
+	var parsed := Lib.clip_from_text(Lib.clip_to_text(main._selection_clip()))
+	check(parsed.err == "" and parsed.clip.items[0].value == 11, "hex value 11 survives the clipboard text")
+	var state: Dictionary = JSON.parse_string(main._snapshot_entry().full)
+	main._clear_grid()
+	main._restore(state)
+	var again: Array = main._components()
+	check(again.size() == 1 and again[0].type_id == "hexsource" and again[0].value == 11, "hex value 11 survives an undo snapshot")
+	main.free()
+
+func test_palette_has_io_folder() -> void:
+	var main := _spawn_main()
+	var found := false
+	for c in main._palette_box.get_children():
+		if c is VBoxContainer and c.get_child_count() == 2 and c.get_child(0) is Button and c.get_child(0).text.ends_with("IO"):
+			found = true
+			var names := []
+			for b in c.get_child(1).get_child(0).get_children():
+				names.append(b.text)
+			check(names == ["Digital source", "Output pin", "Hex input", "Hex output"], "IO folder lists all inputs and outputs (%s)" % [names])
+	check(found, "palette has an IO folder")
 	main.free()

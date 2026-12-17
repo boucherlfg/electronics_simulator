@@ -18,6 +18,7 @@ var running := true
 var rate := 4.0   # ticks per second
 var _accum := 0.0
 var _levels := {}   # net levels from the last update, for drawing
+var _bits := {}     # pin key -> signal width of its net, for drawing
 
 func _snap(v: float) -> float:
 	return roundf(v / CELL) * CELL
@@ -33,8 +34,9 @@ func _kind(e: Dictionary) -> String:
 func connect_pins(a: Dictionary, b: Dictionary) -> String:
 	if a.comp == b.comp:
 		return "A wire needs two different parts."
-	if Nets.conflict(connections, a, b):
-		return "Can't connect: two outputs would drive the same wire."
+	var why := Nets.problem(connections, a, b)
+	if why != "":
+		return why
 	# which end the wire is drawn from is cosmetic (it only affects routing): outputs first
 	var first: Dictionary = a
 	var second: Dictionary = b
@@ -46,7 +48,17 @@ func connect_pins(a: Dictionary, b: Dictionary) -> String:
 
 ## Would a wire from this pin onto the given wire put two outputs on one net?
 func conflicts_with_wire(start: Dictionary, wire: Dictionary) -> bool:
-	return Nets.conflict(connections, start, {"comp": wire.from, "pin": wire.fp})
+	return wire_problem(start, wire) != ""
+
+## Why a wire from this pin can't attach to that wire (hex vs 1 bit, or two outputs), or "".
+func wire_problem(start: Dictionary, wire: Dictionary) -> String:
+	return Nets.problem(connections, start, {"comp": wire.from, "pin": wire.fp})
+
+## Why a wire from `start` can't end on `pin`, or "".
+func pin_problem(start: Dictionary, pin: Dictionary) -> String:
+	if start.comp == pin.comp:
+		return "A wire needs two different parts."
+	return Nets.problem(connections, start, pin)
 
 func remove_for(comp: Node2D) -> void:
 	connections = connections.filter(func(c): return c.from != comp and c.to != comp)
@@ -141,7 +153,7 @@ func step() -> void:
 	for comp in snapshot:
 		next[comp] = comp.next_value(snapshot[comp], tick)
 	for comp in next:
-		if comp.value != next[comp]:
+		if Nets.differs(comp.value, next[comp]):
 			comp.value = next[comp]
 			comp.queue_redraw()
 
@@ -153,18 +165,26 @@ func reset_sim() -> void:
 
 ## Parts without delay follow their net: junctions show its level, output pins read it.
 func update_instant() -> void:
-	_levels = Nets.levels(connections)
-	for comp in get_tree().get_nodes_in_group("components"):
-		if comp.ticked:
-			continue
-		var v: bool
-		if comp.type_id == "junction":
-			v = _levels.get(Nets.key(comp, "io"), false)
-		else:
-			v = comp.next_value(Nets.inputs_of(comp, _levels), tick)
-		if v != comp.value:
-			comp.value = v
-			comp.queue_redraw()
+	# Converters feed each other with no delay, so repeat until nothing moves (a few passes at most).
+	for _pass in 6:
+		var info := Nets.analyze(connections)
+		_levels = info.levels
+		_bits = info.bits
+		var moved := false
+		for comp in get_tree().get_nodes_in_group("components"):
+			if comp.ticked:
+				continue
+			var v
+			if comp.type_id == "junction":
+				v = _levels.get(Nets.key(comp, "io"), false)
+			else:
+				v = comp.next_value(Nets.inputs_of(comp, _levels), tick)
+			if Nets.differs(v, comp.value):
+				comp.value = v
+				comp.queue_redraw()
+				moved = true
+		if not moved:
+			return
 
 func _process(_delta: float) -> void:
 	connections = connections.filter(func(c): return is_instance_valid(c.from) and is_instance_valid(c.to) \
@@ -184,10 +204,17 @@ func _process(_delta: float) -> void:
 func _draw() -> void:
 	for i in connections.size():
 		var c: Dictionary = connections[i]
-		var col := Color(0.25, 0.85, 0.4) if _levels.get(Nets.key(c.from, c.fp), false) else Color(0.6, 0.65, 0.7)
+		var k := Nets.key(c.from, c.fp)
+		var hex: bool = _bits.get(k, 1) == 4
+		var on = _levels.get(k, false)
+		var col := Color(0.6, 0.65, 0.7)
+		if on:
+			col = Color(0.75, 0.55, 1.0) if hex else Color(0.25, 0.85, 0.4)
+		elif hex:
+			col = Color(0.45, 0.4, 0.6)
 		if selected.has(c):
 			draw_polyline(_wire_points(c), Color(1.0, 0.9, 0.3, 0.5), 6.0)
-		draw_polyline(_wire_points(c), col, 2.0)
+		draw_polyline(_wire_points(c), col, 3.0 if hex else 2.0)
 	if not preview.is_empty() and is_instance_valid(preview.comp):
 		var m := get_global_mouse_position()
 		m = Vector2(_snap(m.x), _snap(m.y))
@@ -204,7 +231,7 @@ func _draw_hint() -> void:
 	var z: float = 1.0 / get_canvas_transform().x.x   # keep marks the same size on screen
 	match hint.kind:
 		"pin":
-			draw_arc(hint.pos, 13.0 * z, 0.0, TAU, 32, ok, 3.0 * z)
+			draw_arc(hint.pos, 13.0 * z, 0.0, TAU, 32, bad if hint.get("bad", false) else ok, 3.0 * z)
 		"wire":
 			var col := bad if hint.bad else ok
 			draw_polyline(_wire_points(hint.wire), Color(col, 0.55), 6.0 * z)

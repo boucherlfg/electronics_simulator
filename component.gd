@@ -4,8 +4,10 @@ extends Node2D
 
 const IN_COLOR := Color(0.35, 0.7, 1.0)
 const OUT_COLOR := Color(1.0, 0.6, 0.2)
+const HEX_COLOR := Color(0.75, 0.55, 1.0)
+const HEX_DIGITS := "0123456789ABCDEF"
 
-var value := false
+var value = false   # false/true for a 1-bit part, an int 0..15 for a hex part
 var selected := false:
 	set(v):
 		selected = v
@@ -30,12 +32,20 @@ func pins() -> Dictionary:
 var ticked := false
 
 ## Next output level given input levels (pin name -> bool) and the tick number.
-func next_value(_ins: Dictionary, _tick: int) -> bool:
+func next_value(_ins: Dictionary, _tick: int):
 	return value
 
 ## Level on one of this part's output pins.
-func out_value(_pin: String) -> bool:
+func out_value(_pin: String):
 	return value
+
+## Sets the level this part drives (used for the sources inside saved circuits).
+func accept_input(v) -> void:
+	value = v
+
+## Width of a pin's signal: 1 for a normal pin, 4 for a hex pin, 0 for a junction (takes the wire's).
+func pin_bits(pin: String) -> int:
+	return int(pins()[pin].get("bits", 1))
 
 func reset_state() -> void:
 	value = false
@@ -103,7 +113,9 @@ func draw_name() -> void:
 		draw_aligned_text(label_name, Vector2(0.0, top_extent() - 12.0), 16, Color(0.85, 0.9, 1.0))
 
 ## Inputs are blue arrowheads pointing into the part; outputs are orange dots.
-func draw_pin(kind: String, pos: Vector2, toward_body: Vector2) -> void:
+func draw_pin(kind: String, pos: Vector2, toward_body: Vector2, bits := 1) -> void:
+	if bits > 1:
+		draw_arc(pos, 10.0, 0.0, TAU, 20, HEX_COLOR, 2.0)
 	if kind == "in":
 		var d := toward_body.normalized()
 		var n := d.orthogonal()

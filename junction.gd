@@ -9,9 +9,9 @@ func _init() -> void:
 
 func pins() -> Dictionary:
 	# "any": wires may arrive at or leave from the same point
-	return {"io": {"kind": "any", "pos": Vector2.ZERO}}
+	return {"io": {"kind": "any", "pos": Vector2.ZERO, "bits": 0}}
 
-func next_value(ins: Dictionary, _tick: int) -> bool:
+func next_value(ins: Dictionary, _tick: int):
 	return ins.get("io", false)
 
 func name_hit(_world_pos: Vector2) -> bool:

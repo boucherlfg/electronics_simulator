@@ -16,9 +16,28 @@ static func _find(parent: Dictionary, k: String) -> String:
 		k = nxt
 	return root
 
-## Level of every pin that has a wire on it: key(comp, pin) -> bool.
+## Levels are false/true on a 1-bit net and an int 0..15 on a hex (4-bit) net.
+## Two levels combined on one net (only possible when nothing drives it, or in a clash).
+static func merge(a, b):
+	if typeof(a) == TYPE_INT or typeof(b) == TYPE_INT:
+		return int(a) | int(b)
+	return a or b
+
+## True if two levels differ (a bool never equals an int, so a type change counts as a change).
+static func differs(a, b) -> bool:
+	return typeof(a) != typeof(b) or a != b
+
+static func pin_bits(comp: Node, pin: String) -> int:
+	return int(comp.pins()[pin].get("bits", 1))
+
+## Level of every pin that has a wire on it: key(comp, pin) -> level.
 static func levels(conns: Array) -> Dictionary:
+	return analyze(conns).levels
+
+## {levels: key -> level, bits: key -> 1 or 4 (0 if the net has only junctions)} for every wired pin.
+static func analyze(conns: Array) -> Dictionary:
 	var parent := {}
+	var pbits := {}
 	var drivers := {}   # pin key -> level of an output pin
 	for c in conns:
 		var ends := [[c.from, c.fp], [c.to, c.tp]]
@@ -26,7 +45,9 @@ static func levels(conns: Array) -> Dictionary:
 			var k := key(e[0], e[1])
 			if not parent.has(k):
 				parent[k] = k
-				if e[0].pins()[e[1]].kind == "out":
+				var pin: Dictionary = e[0].pins()[e[1]]
+				pbits[k] = int(pin.get("bits", 1))
+				if pin.kind == "out":
 					drivers[k] = e[0].out_value(e[1])
 		var ra := _find(parent, key(c.from, c.fp))
 		var rb := _find(parent, key(c.to, c.tp))
@@ -35,13 +56,20 @@ static func levels(conns: Array) -> Dictionary:
 	var net_level := {}
 	for k in drivers:
 		var r := _find(parent, k)
-		net_level[r] = net_level.get(r, false) or drivers[k]
+		net_level[r] = merge(net_level.get(r, false), drivers[k])
+	var net_bits := {}
+	for k in pbits:
+		if pbits[k] > 0:
+			net_bits[_find(parent, k)] = pbits[k]
 	var out := {}
+	var bits := {}
 	for k in parent:
-		out[k] = net_level.get(_find(parent, k), false)
-	return out
+		var r := _find(parent, k)
+		out[k] = net_level.get(r, false)
+		bits[k] = net_bits.get(r, 0)
+	return {"levels": out, "bits": bits}
 
-## Input levels of one component (pin name -> bool) from a levels() result.
+## Input levels of one component (pin name -> level) from a levels() result.
 static func inputs_of(comp: Node, lv: Dictionary) -> Dictionary:
 	var ins := {}
 	var pins: Dictionary = comp.pins()
@@ -89,3 +117,25 @@ static func conflict(conns: Array, a: Dictionary, b: Dictionary) -> bool:
 		if key(m[0], m[1]) == kb:
 			return false   # already the same net
 	return _has_driver(ma) and _has_driver(members(conns, b.comp, b.pin))
+
+## The signal width of the net a pin is on (0 if only junctions are on it).
+static func net_bits(conns: Array, comp: Node, pin: String) -> int:
+	for m in members(conns, comp, pin):
+		var b := pin_bits(m[0], m[1])
+		if b > 0:
+			return b
+	return 0
+
+## Would joining these two pins mix a hex wire with a 1-bit one?
+static func bits_conflict(conns: Array, a: Dictionary, b: Dictionary) -> bool:
+	var ba := net_bits(conns, a.comp, a.pin)
+	var bb := net_bits(conns, b.comp, b.pin)
+	return ba > 0 and bb > 0 and ba != bb
+
+## Why joining two pins is refused, or "".
+static func problem(conns: Array, a: Dictionary, b: Dictionary) -> String:
+	if bits_conflict(conns, a, b):
+		return "Can't connect a hex pin (4 bits) to a 1-bit pin. Use a Hex/Binary converter."
+	if conflict(conns, a, b):
+		return "Can't connect: two outputs would drive the same wire."
+	return ""

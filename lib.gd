@@ -7,6 +7,10 @@ const NandScript := preload("res://nand.gd")
 const CustomScript := preload("res://custom.gd")
 const JunctionScript := preload("res://junction.gd")
 const NoteScript := preload("res://note.gd")
+const HexSourceScript := preload("res://hexsource.gd")
+const HexOutputScript := preload("res://hexoutput.gd")
+const Hex2BinScript := preload("res://hex2bin.gd")
+const Bin2HexScript := preload("res://bin2hex.gd")
 const Log := preload("res://log.gd")
 static var save_path := "user://components.json"   # overridable for tests
 
@@ -20,6 +24,10 @@ static func make(type: String) -> Node2D:
 		"nand": n = NandScript.new()
 		"junction": n = JunctionScript.new()
 		"note": n = NoteScript.new()
+		"hexsource": n = HexSourceScript.new()
+		"hexoutput": n = HexOutputScript.new()
+		"hex2bin": n = Hex2BinScript.new()
+		"bin2hex": n = Bin2HexScript.new()
 		_:
 			if type.begins_with("custom:") and defs.has(type.substr(7)):
 				n = CustomScript.new()
@@ -28,6 +36,17 @@ static func make(type: String) -> Node2D:
 		n.set("type_id", type)
 	return n
 
+## Parts that become input / output ports when a circuit is saved as a component.
+static func is_in_type(t: String) -> bool:
+	return t == "source" or t == "hexsource"
+
+static func is_out_type(t: String) -> bool:
+	return t == "output" or t == "hexoutput"
+
+## Signal width of a saved circuit's port made from this part type.
+static func port_bits(t: String) -> int:
+	return 4 if t == "hexsource" or t == "hexoutput" else 1
+
 static func prefix(type: String) -> String:
 	match type:
 		"source": return "S"
@@ -35,6 +54,9 @@ static func prefix(type: String) -> String:
 		"nand": return "N"
 		"junction": return "J"
 		"note": return "T"
+		"hexsource": return "HS"
+		"hexoutput": return "HO"
+		"hex2bin", "bin2hex": return "C"
 	return "U"
 
 static func load_defs() -> void:
@@ -64,8 +86,8 @@ static func validate(comps: Array, def_name: String) -> String:
 	var ins := {}
 	var outs := {}
 	for c in comps:
-		var seen: Dictionary = ins if c.type_id == "source" else (outs if c.type_id == "output" else {})
-		if c.type_id == "source" or c.type_id == "output":
+		var seen: Dictionary = ins if is_in_type(c.type_id) else (outs if is_out_type(c.type_id) else {})
+		if is_in_type(c.type_id) or is_out_type(c.type_id):
 			if c.label_name == "":
 				return "Every source and output needs a name."
 			if seen.has(c.label_name):
@@ -205,7 +227,7 @@ static func tree(names: Array) -> Array:
 const CLIP_APP := "electronics_simulator"
 const CLIP_MAX_CHARS := 2000000
 const CLIP_MAX_PARTS := 5000
-const BUILTIN_TYPES := ["source", "output", "nand", "junction", "note"]
+const BUILTIN_TYPES := ["source", "output", "nand", "junction", "note", "hexsource", "hexoutput", "hex2bin", "bin2hex"]
 
 static func _collect_used(def_name: String, used: Dictionary) -> void:
 	if used.has(def_name) or not defs.has(def_name):
@@ -247,6 +269,14 @@ static func unpack(text: String) -> String:
 	var raw := packed.decompress_dynamic(CLIP_MAX_CHARS, FileAccess.COMPRESSION_DEFLATE)   # capped: no zip bombs
 	return raw.get_string_from_utf8()
 
+## A part's saved level: true/false for a 1-bit source, 0..15 for a hex source.
+static func _clip_value(v):
+	if v is bool:
+		return v
+	if v is float or v is int:
+		return int(v) & 15
+	return false
+
 static func _is_num(v) -> bool:
 	return v is float or v is int
 
@@ -284,7 +314,7 @@ static func clip_from_text(text: String) -> Dictionary:
 		if not (it is Dictionary and it.get("type") is String and it.get("name") is String and it.get("pos") is Array \
 				and it.pos.size() == 2 and _is_num(it.pos[0]) and _is_num(it.pos[1]) and _is_num(it.get("rot", 0))):
 			return fail.call("malformed circuit")
-		items.append({"type": it.type, "name": it.name, "rot": int(it.get("rot", 0)), "value": it.get("value") == true,
+		items.append({"type": it.type, "name": it.name, "rot": int(it.get("rot", 0)), "value": _clip_value(it.get("value")),
 			"pos": Vector2(it.pos[0], it.pos[1])})
 	var wires := []
 	for w in d.wires:
@@ -340,17 +370,19 @@ static func merge_defs(incoming: Dictionary) -> Dictionary:
 ## The pins a part type has, by kind: {in: [...], out: [...], any: [...]}.
 static func pins_of_type(type: String) -> Dictionary:
 	match type:
-		"source": return {"in": [], "out": ["out"], "any": []}
-		"output": return {"in": ["in"], "out": [], "any": []}
+		"source", "hexsource": return {"in": [], "out": ["out"], "any": []}
+		"output", "hexoutput": return {"in": ["in"], "out": [], "any": []}
+		"hex2bin": return {"in": ["in"], "out": ["b0", "b1", "b2", "b3"], "any": []}
+		"bin2hex": return {"in": ["b0", "b1", "b2", "b3"], "out": ["out"], "any": []}
 		"nand": return {"in": ["a", "b"], "out": ["out"], "any": []}
 		"junction": return {"in": [], "out": [], "any": ["io"]}
 		"note": return {"in": [], "out": [], "any": []}
 	var r := {"in": [], "out": [], "any": []}
 	if type.begins_with("custom:") and defs.has(type.substr(7)):
 		for p in defs[type.substr(7)].parts:
-			if p.type == "source":
+			if is_in_type(p.type):
 				r["in"].append("i_" + p.name)
-			elif p.type == "output":
+			elif is_out_type(p.type):
 				r["out"].append("o_" + p.name)
 	return r
 
@@ -431,9 +463,9 @@ static func ports_of_parts(comps: Array) -> Dictionary:
 	var ins := []
 	var outs := []
 	for c in comps:
-		if c.type_id == "source":
+		if is_in_type(c.type_id):
 			ins.append("i_" + c.label_name)
-		elif c.type_id == "output":
+		elif is_out_type(c.type_id):
 			outs.append("o_" + c.label_name)
 	return {"in": ins, "out": outs}
 
@@ -442,9 +474,9 @@ static func port_diff(def_name: String, comps: Array) -> Dictionary:
 	var old := {"in": [], "out": []}
 	if defs.has(def_name):
 		for p in defs[def_name].parts:
-			if p.type == "source":
+			if is_in_type(p.type):
 				old["in"].append("i_" + p.name)
-			elif p.type == "output":
+			elif is_out_type(p.type):
 				old["out"].append("o_" + p.name)
 	var new := ports_of_parts(comps)
 	var removed := []

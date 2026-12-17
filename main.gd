@@ -30,6 +30,7 @@ var _box_start := Vector2.ZERO
 var _box_screen := Vector2.ZERO
 var _overlay: Node2D
 var _wire_mode := false          # plain drags draw wires instead of selecting
+var _io_box: Control
 var _wire_btn: Button
 var _split_backup: Dictionary = {}   # when a wire was started from the middle of another wire
 var _wire_origin_junction: Node2D = null   # junction created by Shift+press for the wire being drawn
@@ -71,10 +72,11 @@ func _build_palette() -> void:
 	_palette = panel
 	_palette_box = VBoxContainer.new()
 	panel.add_child(_palette_box)
-	_add_palette_button("Digital source", "source")
-	_add_palette_button("Output pin", "output")
+	_build_io_folder()
 	_add_palette_button("NAND gate", "nand")
 	_add_palette_button("Note", "note")
+	_add_palette_button("Hex to Binary", "hex2bin", "1 hex input (4 bits on one wire) -> 4 one-bit outputs (b0 = least significant). Drag out onto the grid to place it")
+	_add_palette_button("Binary to Hex", "bin2hex", "4 one-bit inputs (b0 = least significant) -> 1 hex output (4 bits on one wire). Drag out onto the grid to place it")
 	_wire_btn = Button.new()
 	_wire_btn.text = "Wire (click to toggle)"
 	_wire_btn.toggle_mode = true
@@ -250,13 +252,39 @@ func _process(_delta: float) -> void:
 
 const BUILTIN_COUNT := 3
 
-func _add_palette_button(text: String, type: String) -> void:
+func _add_palette_button(text: String, type: String, tip := "Drag out onto the grid to place it", parent: Control = null) -> void:
 	var b := Button.new()
 	b.text = text
-	b.tooltip_text = "Drag out onto the grid to place it"
+	b.tooltip_text = tip
 	_style_button(b)
 	b.button_down.connect(_palette_press.bind(type, null))
-	_palette_box.add_child(b)
+	(parent if parent != null else _palette_box).add_child(b)
+
+## The built-in IO folder: every input and output part. Click its header to open or close it.
+func _build_io_folder() -> void:
+	var wrapper := VBoxContainer.new()
+	var header := Button.new()
+	header.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	header.tooltip_text = "Inputs and outputs. Click to open or close"
+	_style_button(header)
+	wrapper.add_child(header)
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 16)
+	var inner := VBoxContainer.new()
+	margin.add_child(inner)
+	wrapper.add_child(margin)
+	_add_palette_button("Digital source", "source", "A 1-bit input: click it to switch 0/1. Drag out onto the grid to place it", inner)
+	_add_palette_button("Output pin", "output", "A 1-bit output lamp. Drag out onto the grid to place it", inner)
+	_add_palette_button("Hex input", "hexsource", "A hex input (4 bits on one wire): click it to count 0 to F. Drag out onto the grid to place it", inner)
+	_add_palette_button("Hex output", "hexoutput", "A hex output: shows the digit 0 to F on a hex wire. Drag out onto the grid to place it", inner)
+	var sync := func():
+		header.text = ("[-] " if margin.visible else "[+] ") + "IO"
+	header.pressed.connect(func():
+		margin.visible = not margin.visible
+		sync.call())
+	sync.call()
+	_palette_box.add_child(wrapper)
+	_io_box = wrapper
 
 ## Rebuilds the saved components in the palette: folders (from "/" in names) and items.
 func _rebuild_custom_palette() -> void:
@@ -686,7 +714,7 @@ func _snapshot(with_values: bool) -> Dictionary:
 			_next_uid += 1
 		var p := {"uid": c.uid, "type": c.type_id, "name": c.label_name,
 				"pos": [c.position.x, c.position.y], "rot": c.quarter_turns}
-		if with_values and c.type_id == "source":
+		if with_values and (c.type_id == "source" or c.type_id == "hexsource"):
 			p["value"] = c.value
 		parts.append(p)
 	var wires := []
@@ -739,6 +767,8 @@ func _restore(state: Dictionary) -> void:
 			n.uid = uid
 			if p.type == "source":
 				n.value = bool(p.get("value", false))
+			elif p.type == "hexsource":
+				n.value = int(p.get("value", 0)) & 15
 			add_child(n)
 		n.label_name = p.name
 		n.position = Vector2(p.pos[0], p.pos[1])
@@ -813,7 +843,7 @@ func _selection_clip() -> Dictionary:
 			continue
 		idx[c] = items.size()
 		items.append({"type": c.type_id, "name": c.label_name, "rot": c.quarter_turns,
-			"value": c.value if c.type_id == "source" else false, "pos": c.position})
+			"value": c.value if (c.type_id == "source" or c.type_id == "hexsource") else false, "pos": c.position})
 	var wires := []
 	for w in _wires.connections:
 		if idx.has(w.from) and idx.has(w.to):
@@ -830,8 +860,8 @@ func _paste_clip(clip: Dictionary, offset: Vector2) -> void:
 			continue
 		n.label_name = it.name
 		n.set_quarter_turns(it.rot)
-		if it.type == "source":
-			n.value = it.value
+		if it.type == "source" or it.type == "hexsource":
+			n.accept_input(it.value)
 		add_child(n)
 		n.position = it.pos + offset
 		copies.append(n)
@@ -965,7 +995,7 @@ func _wire_hint(wp := get_global_mouse_position()) -> Dictionary:
 	if not pin.is_empty():
 		if pin.comp == start.comp:
 			return {}
-		return {"kind": "pin", "pos": pin.comp.pin_global(pin.pin)}
+		return {"kind": "pin", "pos": pin.comp.pin_global(pin.pin), "bad": _wires.pin_problem(start, pin) != ""}
 	if _top_component_at(wp) != null:
 		var top := _top_component_at(wp)
 		return {"kind": "body", "pos": wp, "rect": Rect2(top.global_position - top.rot_half() - Vector2(5, 5), top.rot_half() * 2 + Vector2(10, 10))}
@@ -996,8 +1026,9 @@ func _end_wire(wp: Vector2) -> void:
 		var j: Node2D = null
 		var target: Dictionary = _wires.wire_at(wp)
 		if not target.is_empty():
-			if _wires.conflicts_with_wire(start, target):
-				err = "Can't connect: two outputs would drive the same wire."
+			var why: String = _wires.wire_problem(start, target)
+			if why != "":
+				err = why
 			else:
 				j = _junction_on_wire(target, wp)
 				_wires.split_wire(target, j)

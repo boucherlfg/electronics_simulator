@@ -35,9 +35,9 @@ func setup(p_name: String, p_def: Dictionary, factory: Callable) -> void:
 		n.set_quarter_turns(int(p.get("rot", 0)))
 		parts.append(n)
 		by_id[p.id] = n
-		if p.type == "source":
+		if (p.type == "source" or p.type == "hexsource"):
 			ins.append(n)
-		elif p.type == "output":
+		elif (p.type == "output" or p.type == "hexoutput"):
 			outs.append(n)
 	var by_pos := func(a, b): return a.position.y < b.position.y or (a.position.y == b.position.y and a.position.x < b.position.x)
 	ins.sort_custom(by_pos)
@@ -60,12 +60,12 @@ func setup(p_name: String, p_def: Dictionary, factory: Callable) -> void:
 		var key: String = "i_" + ins[i].label_name
 		_in_nodes[key] = ins[i]
 		_in_keys.append(key)
-		_pins[key] = {"kind": "in", "pos": Vector2(-(hx + 20.0), (i - (ins.size() - 1) / 2.0) * 40.0)}
+		_pins[key] = {"kind": "in", "pos": Vector2(-(hx + 20.0), (i - (ins.size() - 1) / 2.0) * 40.0), "bits": 4 if ins[i].type_id == "hexsource" else 1}
 	for i in outs.size():
 		var key: String = "o_" + outs[i].label_name
 		_out_nodes[key] = outs[i]
 		_out_keys.append(key)
-		_pins[key] = {"kind": "out", "pos": Vector2(hx + 20.0, (i - (outs.size() - 1) / 2.0) * 40.0)}
+		_pins[key] = {"kind": "out", "pos": Vector2(hx + 20.0, (i - (outs.size() - 1) / 2.0) * 40.0), "bits": 4 if outs[i].type_id == "hexoutput" else 1}
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:
@@ -76,10 +76,10 @@ func _notification(what: int) -> void:
 func pins() -> Dictionary:
 	return _pins
 
-func out_value(pin: String) -> bool:
+func out_value(pin: String):
 	return _out_nodes[pin].value if _out_nodes.has(pin) else false
 
-func next_value(ins: Dictionary, tick: int) -> bool:
+func next_value(ins: Dictionary, tick: int):
 	_compile()
 	var memo_key := -1
 	if _pure:
@@ -100,7 +100,7 @@ func next_value(ins: Dictionary, tick: int) -> bool:
 	var same_inputs: bool = ins == _last_ins
 	_last_ins = ins
 	for key in _in_nodes:
-		_in_nodes[key].value = ins.get(key, false)
+		_in_nodes[key].accept_input(ins.get(key, false))
 	if _oscillating and same_inputs:
 		# Known oscillator under these inputs: don't retry settling, just advance one gate delay.
 		last_changed = _substep(tick, false)
@@ -223,7 +223,7 @@ func _compile() -> void:
 			_ticked_list.append(p)
 		else:
 			_plain_list.append(p)
-	_pure = _in_keys.size() <= 60 and _acyclic()
+	_pure = _input_bits() <= 60 and _acyclic()
 
 ## True if no signal can travel in a loop, and every nested saved part is itself feedback-free.
 func _acyclic() -> bool:
@@ -261,22 +261,34 @@ func _acyclic() -> bool:
 
 func _input_mask(ins: Dictionary) -> int:
 	var m := 0
-	for i in _in_keys.size():
-		if ins.get(_in_keys[i], false):
-			m |= 1 << i
+	var off := 0
+	for k in _in_keys:
+		var bits: int = _pins[k].bits
+		m |= (int(ins.get(k, false)) & ((1 << bits) - 1)) << off
+		off += bits
 	return m
+
+func _input_bits() -> int:
+	var t := 0
+	for k in _in_keys:
+		t += _pins[k].bits
+	return t
 
 ## Level of every net: true if any output pin on it is high.
 func _net_levels() -> Array:
 	var lv := []
 	lv.resize(_n_nets)
 	for i in _n_nets:
-		var high := false
+		var level = false
 		for d in _drivers[i]:
-			if d[0].out_value(d[1]):
-				high = true
-				break
-		lv[i] = high
+			var o = d[0].out_value(d[1])
+			if typeof(o) == TYPE_BOOL:
+				if o:
+					level = true
+					break
+			else:
+				level = int(level) | int(o)
+		lv[i] = level
 	return lv
 
 func _ins_of(p: Node2D, lv: Array) -> Dictionary:
@@ -297,8 +309,8 @@ func _substep(tick: int, sequential := false) -> bool:
 	var changed := false
 	if sequential:
 		for n in _ticked_list:
-			var v: bool = n.next_value(_ins_of(n, _net_levels()), tick)
-			if n.value != v or n.get("last_changed") == true:
+			var v = n.next_value(_ins_of(n, _net_levels()), tick)
+			if Nets.differs(n.value, v) or n.get("last_changed") == true:
 				changed = true
 			n.value = v
 	else:
@@ -308,17 +320,17 @@ func _substep(tick: int, sequential := false) -> bool:
 			next.append(n.next_value(_ins_of(n, lv), tick))
 		for i in _ticked_list.size():
 			var n: Node2D = _ticked_list[i]
-			if n.value != next[i] or n.get("last_changed") == true:
+			if Nets.differs(n.value, next[i]) or n.get("last_changed") == true:
 				changed = true
 			n.value = next[i]
 	var lv2 := _net_levels()   # levels after the parts switched
 	for n in _plain_list:
-		var v: bool
+		var v
 		if n.type_id == "junction":
 			v = lv2[_io_net[n]] if _io_net.has(n) else false
 		else:
 			v = n.next_value(_ins_of(n, lv2), tick)
-		if v != n.value:
+		if Nets.differs(v, n.value):
 			changed = true
 		n.value = v
 	return changed
@@ -337,8 +349,8 @@ func _draw() -> void:
 	for key in _pins:
 		var pin: Dictionary = _pins[key]
 		var inp: bool = pin.kind == "in"
-		var lit: bool = _last_ins.get(key, false) if inp else out_value(key)
-		var col := Color(0.25, 0.85, 0.4) if lit else neutral
+		var lit = _last_ins.get(key, false) if inp else out_value(key)
+		var col := (Color(0.75, 0.55, 1.0) if pin.bits == 4 else Color(0.25, 0.85, 0.4)) if lit else neutral
 		var edge := Vector2(-half.x if inp else half.x, pin.pos.y)
 		draw_line(edge, pin.pos, col, 2.0)
 	var r := Rect2(-half, half * 2.0)
@@ -348,7 +360,7 @@ func _draw() -> void:
 		var pin: Dictionary = _pins[key]
 		var inp: bool = pin.kind == "in"
 		var toward := Vector2(1, 0) if inp else Vector2(-1, 0)
-		draw_pin(pin.kind, pin.pos, toward)
+		draw_pin(pin.kind, pin.pos, toward, pin.bits)
 		# label just inside the body, anchored away from the nearest edge as seen on screen
 		var inward := toward.rotated(rotation)
 		var anchor := "l" if inward.x > 0.5 else ("r" if inward.x < -0.5 else "c")
