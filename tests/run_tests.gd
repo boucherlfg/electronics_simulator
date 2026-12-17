@@ -2066,3 +2066,40 @@ func test_deeply_nested_saved_circuits_run_fast() -> void:
 	s.value = true
 	tick(3)
 	check(q.value, "64 inverters in series give back the input")
+
+
+func test_ripple_counter_of_master_slave_flip_flops_counts_through_compression() -> void:
+	# NOT, a 3-input NAND and a master/slave JK flip-flop, each saved as a component and nested.
+	Lib.defs["LOGIC/NOT"] = {"parts": [{"id": "0", "type": "nand", "name": "N", "pos": [0, 0], "rot": 0},
+		{"id": "1", "type": "output", "name": "O2", "pos": [200, 0], "rot": 0},
+		{"id": "2", "type": "source", "name": "S2", "pos": [-200, 0], "rot": 0}],
+		"wires": [["2", "out", "0", "a"], ["2", "out", "0", "b"], ["0", "out", "1", "in"]]}
+	Lib.defs["LOGIC/3NAND"] = {"parts": [{"id": "0", "type": "nand", "name": "N1", "pos": [0, 0], "rot": 0},
+		{"id": "1", "type": "nand", "name": "N2", "pos": [100, 0], "rot": 0},
+		{"id": "2", "type": "nand", "name": "N3", "pos": [200, 0], "rot": 0},
+		{"id": "3", "type": "source", "name": "A", "pos": [-200, 0], "rot": 0},
+		{"id": "4", "type": "source", "name": "B", "pos": [-200, 60], "rot": 0},
+		{"id": "5", "type": "source", "name": "C", "pos": [-200, 120], "rot": 0},
+		{"id": "6", "type": "output", "name": "O", "pos": [400, 0], "rot": 0}],
+		"wires": [["3", "out", "0", "a"], ["4", "out", "0", "b"], ["0", "out", "1", "a"], ["0", "out", "1", "b"],
+			["1", "out", "2", "a"], ["5", "out", "2", "b"], ["2", "out", "6", "in"]]}
+	Lib.defs["JKMS"] = JSON.parse_string('{"parts":[{"id":"0","type":"source","name":"J","pos":[-400,-120],"rot":0},{"id":"1","type":"source","name":"K","pos":[-400,120],"rot":0},{"id":"2","type":"source","name":"CLK","pos":[-400,0],"rot":0},{"id":"3","type":"custom:LOGIC/NOT","name":"U1","pos":[-240,0],"rot":0},{"id":"4","type":"custom:LOGIC/3NAND","name":"U2","pos":[-160,-240],"rot":0},{"id":"5","type":"custom:LOGIC/3NAND","name":"U3","pos":[-160,240],"rot":0},{"id":"6","type":"nand","name":"N1","pos":[80,-120],"rot":0},{"id":"7","type":"nand","name":"N2","pos":[80,120],"rot":0},{"id":"8","type":"nand","name":"N3","pos":[240,-40],"rot":0},{"id":"9","type":"nand","name":"N4","pos":[240,40],"rot":0},{"id":"10","type":"nand","name":"N5","pos":[400,-120],"rot":0},{"id":"11","type":"nand","name":"N6","pos":[400,120],"rot":0},{"id":"12","type":"output","name":"Q","pos":[560,-120],"rot":0},{"id":"13","type":"output","name":"~Q","pos":[560,120],"rot":0}],"wires":[["0","out","4","i_A"],["2","out","4","i_B"],["11","out","4","i_C"],["1","out","5","i_A"],["2","out","5","i_B"],["10","out","5","i_C"],["4","o_O","6","a"],["7","out","6","b"],["6","out","7","a"],["5","o_O","7","b"],["2","out","3","i_S2"],["6","out","8","a"],["3","o_O2","8","b"],["7","out","9","a"],["3","o_O2","9","b"],["8","out","10","a"],["11","out","10","b"],["9","out","11","a"],["10","out","11","b"],["10","out","12","in"],["11","out","13","in"]]}')
+	var clk := mk("source", "clk")
+	var hi := mk("custom:LOGIC/NOT", "hi")   # an unconnected NOT input reads 0, so this is a constant 1
+	var ffs := []
+	var outs := []
+	for i in 3:
+		var f := mk("custom:JKMS", "F%d" % i)
+		var o := mk("output", "O%d" % i)
+		wire(hi, "o_O2", f, "i_J"); wire(hi, "o_O2", f, "i_K"); wire(f, "o_Q", o, "in")
+		wire(clk if i == 0 else ffs[i - 1], "out" if i == 0 else "o_Q", f, "i_CLK")
+		ffs.append(f)
+		outs.append(o)
+	var counts := []
+	for cycle in 10:
+		for phase in [true, false]:
+			clk.value = phase
+			tick(2)
+		tick(8)   # let the ripple through the stages (each adds a tick or two) while the clock is low
+		counts.append((1 if outs[0].value else 0) + (2 if outs[1].value else 0) + (4 if outs[2].value else 0))
+	check(counts == [0, 1, 2, 3, 4, 5, 6, 7, 0, 1], "counts up and wraps, one step per clock cycle: %s" % [counts])
