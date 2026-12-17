@@ -75,8 +75,6 @@ func _build_palette() -> void:
 	_build_io_folder()
 	_add_palette_button("NAND gate", "nand")
 	_add_palette_button("Note", "note")
-	_add_palette_button("Hex to Binary", "hex2bin", "1 hex input (4 bits on one wire) -> 4 one-bit outputs (b0 = least significant). Drag out onto the grid to place it")
-	_add_palette_button("Binary to Hex", "bin2hex", "4 one-bit inputs (b0 = least significant) -> 1 hex output (4 bits on one wire). Drag out onto the grid to place it")
 	_wire_btn = Button.new()
 	_wire_btn.text = "Wire (click to toggle)"
 	_wire_btn.toggle_mode = true
@@ -277,6 +275,8 @@ func _build_io_folder() -> void:
 	_add_palette_button("Output pin", "output", "A 1-bit output lamp. Drag out onto the grid to place it", inner)
 	_add_palette_button("Hex input", "hexsource", "A hex input (4 bits on one wire): click it to count 0 to F. Drag out onto the grid to place it", inner)
 	_add_palette_button("Hex output", "hexoutput", "A hex output: shows the digit 0 to F on a hex wire. Drag out onto the grid to place it", inner)
+	_add_palette_button("Hex to Binary", "hex2bin", "1 hex input (4 bits on one wire) -> 4 one-bit outputs (b0 = least significant). Drag out onto the grid to place it", inner)
+	_add_palette_button("Binary to Hex", "bin2hex", "4 one-bit inputs (b0 = least significant) -> 1 hex output (4 bits on one wire). Drag out onto the grid to place it", inner)
 	var sync := func():
 		header.text = ("[-] " if margin.visible else "[+] ") + "IO"
 	header.pressed.connect(func():

@@ -407,7 +407,7 @@ func _spawn_main() -> Node2D:
 func test_main_scene_loads() -> void:
 	var main := _spawn_main()
 	check(main._wires != null, "main created the wires node")
-	check(main._palette_box.get_child_count() == 7 and main._custom_box.get_child_count() == 0, "palette has the 4 built-in parts (+wire, +saved box) and no saved ones")
+	check(main._palette_box.get_child_count() == 5 and main._custom_box.get_child_count() == 0, "palette has the 4 built-in parts (+wire, +saved box) and no saved ones")
 	main.free()
 
 func test_main_palette_lists_saved_components() -> void:
@@ -2447,6 +2447,6 @@ func test_palette_has_io_folder() -> void:
 			var names := []
 			for b in c.get_child(1).get_child(0).get_children():
 				names.append(b.text)
-			check(names == ["Digital source", "Output pin", "Hex input", "Hex output"], "IO folder lists all inputs and outputs (%s)" % [names])
+			check(names == ["Digital source", "Output pin", "Hex input", "Hex output", "Hex to Binary", "Binary to Hex"], "IO folder lists all inputs and outputs (%s)" % [names])
 	check(found, "palette has an IO folder")
 	main.free()
