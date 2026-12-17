@@ -20,6 +20,12 @@ var _box_add := false
 var _box_start := Vector2.ZERO
 var _box_screen := Vector2.ZERO
 var _overlay: Node2D
+var _hist: Array = []        # undo history: [{key, full}] (JSON strings)
+var _hist_i := 0
+var _next_uid := 1
+var _undo_btn: Button
+var _redo_btn: Button
+const HISTORY_LIMIT := 100
 var _grab_offset := Vector2.ZERO
 var _press_screen := Vector2.ZERO
 var _moved := false
@@ -40,6 +46,8 @@ func _ready() -> void:
 	_build_info()
 	_build_sim_bar()
 	_build_save_dialog()
+	_hist = [_snapshot_entry()]
+	_hist_i = 0
 
 func _build_palette() -> void:
 	var panel := PanelContainer.new()
@@ -120,6 +128,18 @@ func _build_sim_bar() -> void:
 	_style_button(reset)
 	row.add_child(reset)
 
+	_undo_btn = Button.new()
+	_undo_btn.text = "Undo"
+	_undo_btn.focus_mode = Control.FOCUS_NONE
+	_style_button(_undo_btn)
+	_undo_btn.pressed.connect(_undo)
+	row.add_child(_undo_btn)
+	_redo_btn = Button.new()
+	_redo_btn.text = "Redo"
+	_redo_btn.focus_mode = Control.FOCUS_NONE
+	_style_button(_redo_btn)
+	_redo_btn.pressed.connect(_redo)
+	row.add_child(_redo_btn)
 	var save := Button.new()
 	save.text = "Save as component"
 	save.focus_mode = Control.FOCUS_NONE
@@ -167,6 +187,9 @@ func _build_sim_bar() -> void:
 	refresh.call()
 
 func _process(_delta: float) -> void:
+	if _undo_btn != null:
+		_undo_btn.disabled = _hist_i <= 0
+		_redo_btn.disabled = _hist_i >= _hist.size() - 1
 	_sel = _sel.filter(func(c): return is_instance_valid(c) and not c.is_queued_for_deletion())
 	if _sim_refresh.is_valid():
 		_sim_refresh.call()
@@ -294,6 +317,7 @@ func _decompose(c: Node2D) -> void:
 	for w in def.wires:
 		if by_id.has(w[0]) and by_id.has(w[2]):
 			_wires.connections.append({"from": by_id[w[0]], "fp": w[1], "to": by_id[w[2]], "tp": w[3]})
+	_commit()
 
 ## Topmost pin under a world position: {comp, pin} or {}.
 func _pin_at(wp: Vector2) -> Dictionary:
@@ -329,6 +353,85 @@ func _begin_drag(s: Node2D, offset: Vector2, is_new: bool) -> void:
 
 func _over_palette() -> bool:
 	return _palette.get_global_rect().grow(8).has_point(get_viewport().get_mouse_position())
+
+# ---------- undo / redo ----------
+
+func _snapshot(with_values: bool) -> Dictionary:
+	var parts := []
+	for c in _components():
+		if c.uid == 0:
+			c.uid = _next_uid
+			_next_uid += 1
+		var p := {"uid": c.uid, "type": c.type_id, "name": c.label_name,
+				"pos": [c.position.x, c.position.y], "rot": c.quarter_turns}
+		if with_values and c.type_id == "source":
+			p["value"] = c.value
+		parts.append(p)
+	var wires := []
+	for w in _wires.connections:
+		if is_instance_valid(w.from) and is_instance_valid(w.to) and w.from.uid != 0 and w.to.uid != 0:
+			wires.append([w.from.uid, w.fp, w.to.uid, w.tp])
+	return {"parts": parts, "wires": wires}
+
+func _snapshot_entry() -> Dictionary:
+	return {"key": JSON.stringify(_snapshot(false), "", true), "full": JSON.stringify(_snapshot(true), "", true)}
+
+## Records the current grid as a new undo step (does nothing if nothing changed).
+func _commit() -> void:
+	var e := _snapshot_entry()
+	if e.key == _hist[_hist_i].key:
+		return
+	_hist = _hist.slice(0, _hist_i + 1)
+	_hist.append(e)
+	if _hist.size() > HISTORY_LIMIT:
+		_hist.pop_front()
+	_hist_i = _hist.size() - 1
+
+func _undo() -> void:
+	if _hist_i > 0 and _dragged == null and _wires.preview.is_empty():
+		_hist_i -= 1
+		_restore(JSON.parse_string(_hist[_hist_i].full))
+
+func _redo() -> void:
+	if _hist_i < _hist.size() - 1 and _dragged == null and _wires.preview.is_empty():
+		_hist_i += 1
+		_restore(JSON.parse_string(_hist[_hist_i].full))
+
+## Rebuilds the grid from a snapshot. Parts that still exist are reused (so their live state,
+## such as a source's switch position, is kept); missing ones are re-created; extra ones removed.
+func _restore(state: Dictionary) -> void:
+	_clear_selection()
+	var existing := {}
+	for c in _components():
+		existing[c.uid] = c
+	var keep := {}
+	for p in state.parts:
+		var uid := int(p.uid)
+		var n: Node2D = existing.get(uid)
+		if n != null and n.type_id != p.type:
+			n = null
+		if n == null:
+			n = Lib.make(p.type)
+			if n == null:
+				continue
+			n.uid = uid
+			if p.type == "source":
+				n.value = bool(p.get("value", false))
+			add_child(n)
+		n.label_name = p.name
+		n.position = Vector2(p.pos[0], p.pos[1])
+		n.set_quarter_turns(int(p.rot))
+		keep[uid] = n
+	for uid in existing:
+		if not keep.has(uid):
+			_wires.remove_for(existing[uid])
+			existing[uid].queue_free()
+	_wires.connections = []
+	for w in state.wires:
+		var a = keep.get(int(w[0]))
+		var b = keep.get(int(w[2]))
+		if a != null and b != null:
+			_wires.connections.append({"from": a, "fp": w[1], "to": b, "tp": w[3]})
 
 # ---------- selection ----------
 
@@ -374,6 +477,7 @@ func _delete_selection() -> void:
 			c.queue_free()
 	_sel = []
 	_wires.delete_selected()
+	_commit()
 
 ## Copies the selected components (and the wires between them), offset by two cells.
 ## The copies become the new selection.
@@ -401,6 +505,7 @@ func _duplicate_selection() -> void:
 	_sel = copies
 	for c in copies:
 		c.selected = true
+	_commit()
 
 func _top_component_at(wp: Vector2) -> Node2D:
 	var kids := get_children()
@@ -421,6 +526,13 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		_finish_rename(false)
 		_clear_selection()
+	if event is InputEventKey and event.pressed and (event.ctrl_pressed or event.meta_pressed) \
+			and (event.keycode == KEY_Z or event.keycode == KEY_Y):
+		if event.keycode == KEY_Y or event.shift_pressed:
+			_redo()
+		else:
+			_undo()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_DELETE, KEY_BACKSPACE:
@@ -430,6 +542,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_R:
 				for c in _targets():
 					c.rotate_cw()
+				_commit()
 			KEY_E:
 				for c in _targets():
 					if c.type_id.begins_with("custom:"):
@@ -492,6 +605,7 @@ func _input(event: InputEvent) -> void:
 			var pin := _pin_at(get_global_mouse_position())
 			if not pin.is_empty():
 				_wires.connect_pins(_wires.preview, pin)
+				_commit()
 			_wires.preview = {}
 		return
 	if _boxing:
@@ -524,6 +638,8 @@ func _input(event: InputEvent) -> void:
 			_select_only(_dragged)   # a plain click on a group member selects just that part
 		elif _over_palette():
 			_delete_selection()   # dropped on the palette: delete what was dragged
+		else:
+			_commit()   # moved or newly placed
 		_dragged = null
 
 func _start_rename(s: Node2D) -> void:
@@ -547,6 +663,7 @@ func _finish_rename(apply: bool) -> void:
 	_edit = null
 	if apply and is_instance_valid(_editing):
 		_editing.label_name = e.text
+		_commit()
 	_editing = null
 	e.queue_free()
 
@@ -559,6 +676,7 @@ func _clear_grid() -> void:
 		c.queue_free()
 	_wires.connections = []
 	_wires.reset_sim()
+	_commit()
 
 func _build_save_dialog() -> void:
 	var center := CenterContainer.new()

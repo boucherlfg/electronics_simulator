@@ -11,6 +11,7 @@ var selected := false:
 		selected = v
 		queue_redraw()
 var quarter_turns := 0   # rotation in 90-degree steps, clockwise
+var uid := 0        # stable id used by undo/redo (assigned by the grid)
 var type_id := ""   # e.g. "nand" or "custom:<name>"
 var half := Vector2(20.0, 20.0)   # half-size of the body (world units)
 var label_name := "":

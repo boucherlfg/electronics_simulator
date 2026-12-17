@@ -827,3 +827,144 @@ func test_clear_selection_on_clear_grid() -> void:
 	main._clear_grid()
 	check(main._sel.is_empty(), "clearing the grid clears the selection")
 	main.free()
+
+# ---------- undo / redo ----------
+
+func _positions(main: Node2D) -> Array:
+	var out := []
+	for c in main._components():
+		out.append([c.label_name, c.position])
+	out.sort_custom(func(a, b): return a[0] < b[0])
+	return out
+
+func test_undo_redo_move() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._commit()
+	main._select_only(t.a)
+	main._move_selected(Vector2(60, 40))
+	main._commit()
+	check(t.a.position == Vector2(160, 140), "moved")
+	main._undo()
+	check(t.a.position == Vector2(100, 100), "undo restores the position")
+	check(t.a == main._components().filter(func(c): return c.label_name == "A")[0], "the same node is reused, not re-created")
+	main._redo()
+	check(t.a.position == Vector2(160, 140), "redo moves it again")
+	main.free()
+
+func test_undo_delete_restores_parts_and_wires() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._commit()
+	main._select_only(t.g)
+	main._delete_selection()
+	check(main._components().size() == 3 and main._wires.connections.is_empty(), "deleted")
+	main._undo()
+	check(main._components().size() == 4, "part is back")
+	check(main._wires.connections.size() == 2, "and both wires are back (got %d)" % main._wires.connections.size())
+	var g2: Node2D = main._components().filter(func(c): return c.type_id == "nand")[0]
+	check(g2.label_name == "G" and g2.position == Vector2(240, 100), "with its name and position")
+	main._redo()
+	check(main._components().size() == 3 and main._wires.connections.is_empty(), "redo deletes again")
+	main.free()
+
+func test_undo_duplicate_and_rotate_and_wire() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._commit()
+	main._select_only(t.far)
+	main._duplicate_selection()
+	check(main._components().size() == 5, "duplicated")
+	main._undo()
+	check(main._components().size() == 4, "undo removes the copy")
+	t.g.rotate_cw()
+	main._commit()
+	main._undo()
+	check(t.g.quarter_turns == 0, "undo rotation")
+	main._redo()
+	check(t.g.quarter_turns == 1, "redo rotation")
+	main._wires.connect_pins({"comp": t.far, "pin": "out"}, {"comp": t.g, "pin": "b"})
+	main._commit()
+	check(main._wires.connections.size() == 3, "wire added")
+	main._undo()
+	check(main._wires.connections.size() == 2, "undo removes the wire")
+	main.free()
+
+func test_new_action_clears_redo() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._commit()
+	main._select_only(t.a)
+	main._move_selected(Vector2(20, 0))
+	main._commit()
+	main._undo()
+	main._select_only(t.a)   # undo clears the selection
+	main._move_selected(Vector2(0, 40))
+	main._commit()
+	main._redo()
+	check(t.a.position == Vector2(100, 140), "redo after a new action does nothing")
+	main.free()
+
+func test_undo_with_empty_history_is_noop() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._undo()
+	main._redo()
+	check(main._components().size() == 4, "nothing happens when there is no history")
+	main.free()
+
+func test_commit_without_change_adds_no_step() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._commit()
+	var n: int = main._hist.size()
+	main._commit()
+	main._commit()
+	check(main._hist.size() == n, "identical state is not recorded twice")
+	main.free()
+
+func test_undo_keeps_live_source_values() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._commit()
+	main._select_only(t.g)
+	main._move_selected(Vector2(20, 0))
+	main._commit()
+	t.a.value = true   # the user flips a switch after the move (not an undo step)
+	main._undo()
+	check(t.a.value == true, "undo of a move does not flip the switch back")
+	main.free()
+
+func test_toggling_a_switch_is_not_an_undo_step() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._commit()
+	var n: int = main._hist.size()
+	t.a.value = true
+	main._commit()
+	check(main._hist.size() == n, "switch position alone does not create a history entry")
+	main.free()
+
+func test_undo_clear_grid_recreates_source_values() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	t.a.value = true
+	main._commit()
+	main._clear_grid()
+	check(main._components().is_empty(), "cleared")
+	main._undo()
+	check(main._components().size() == 4 and main._wires.connections.size() == 2, "everything is back after undoing Clear")
+	var a2: Node2D = main._components().filter(func(c): return c.label_name == "A")[0]
+	check(a2.value == true, "re-created source gets its old value")
+	main.free()
+
+func test_history_is_capped() -> void:
+	var t := _main_with_parts()
+	var main: Node2D = t.main
+	main._commit()
+	for i in 130:
+		main._select_only(t.far)
+		main._move_selected(Vector2(20, 0))
+		main._commit()
+	check(main._hist.size() <= main.HISTORY_LIMIT, "history is capped at %d" % main.HISTORY_LIMIT)
+	main.free()
