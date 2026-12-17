@@ -295,11 +295,18 @@ func _small_button(text: String, tip: String, disabled: bool, on_press: Callable
 func _toast(text: String) -> void:
 	var l := Label.new()
 	l.text = text
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.add_theme_color_override("font_color", Color(1, 0.5, 0.5))
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	$UI.add_child(l)
-	l.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	l.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	l.anchor_left = 0.0
+	l.anchor_right = 1.0
+	l.anchor_top = 1.0
+	l.anchor_bottom = 1.0
+	l.offset_left = 0.0
+	l.offset_right = 0.0
 	l.offset_top = -80.0
+	l.offset_bottom = -56.0
 	get_tree().create_timer(4.0).timeout.connect(l.queue_free)
 
 ## Replace a saved component on the grid by the circuit it was built from.
@@ -559,20 +566,27 @@ func _end_wire(wp: Vector2) -> void:
 	var start: Dictionary = _wires.preview
 	_wires.preview = {}
 	var pin := _pin_at(wp, true)
+	var err := ""
 	if not pin.is_empty():
 		if pin.comp != start.comp:
-			_wires.connect_pins(start, pin)
+			err = _wires.connect_pins(start, pin)
 	elif _top_component_at(wp) == null:
-		var j: Node2D
+		var j: Node2D = null
 		var target: Dictionary = _wires.wire_at(wp)
 		if not target.is_empty():
-			j = _junction_on_wire(target, wp)
-			_wires.split_wire(target, j)
+			if _wires.conflicts_with_wire(start, target):
+				err = "Can't connect: two outputs would drive the same wire."
+			else:
+				j = _junction_on_wire(target, wp)
+				_wires.split_wire(target, j)
 		else:
 			j = Lib.make("junction")
 			add_child(j)
 			j.position = _snap(wp)
-		_wires.connect_pins(start, {"comp": j, "pin": "io"})
+		if j != null:
+			err = _wires.connect_pins(start, {"comp": j, "pin": "io"})
+	if err != "":
+		_toast(err)
 	# tidy up after a wire that was started from nothing or from a wire and went nowhere
 	var origin := _wire_origin_junction
 	_wire_origin_junction = null

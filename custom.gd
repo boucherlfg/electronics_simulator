@@ -3,6 +3,7 @@ extends "res://component.gd"
 ## input pins, Output parts become output pins; the rest runs inside, tick by tick.
 
 const PREFIX := "U"
+const Nets := preload("res://nets.gd")
 
 var def_name := ""
 var last_changed := false        # did anything inside change on the last evaluation?
@@ -75,13 +76,6 @@ func pins() -> Dictionary:
 func out_value(pin: String) -> bool:
 	return _out_nodes[pin].value if _out_nodes.has(pin) else false
 
-func _ins_of(comp: Node2D) -> Dictionary:
-	var ins := {}
-	for c in conns:
-		if c.to == comp:
-			ins[c.tp] = c.from.out_value(c.fp)
-	return ins
-
 func next_value(ins: Dictionary, tick: int) -> bool:
 	_last_ins = ins
 	for key in _in_nodes:
@@ -100,10 +94,11 @@ func next_value(ins: Dictionary, tick: int) -> bool:
 ## One inner tick. Returns true if anything inside changed.
 func _substep(tick: int) -> bool:
 	var changed := false
+	var lv := Nets.levels(conns)
 	var snapshot := {}
 	for n in parts:
 		if n.ticked:
-			snapshot[n] = _ins_of(n)
+			snapshot[n] = Nets.inputs_of(n, lv)
 	var next := {}
 	for n in snapshot:
 		next[n] = n.next_value(snapshot[n], tick)
@@ -111,17 +106,17 @@ func _substep(tick: int) -> bool:
 		if n.value != next[n] or n.get("last_changed") == true:
 			changed = true
 		n.value = next[n]
-	for _pass in range(parts.size() + 1):   # chains of instant parts (junctions) settle
-		var again := false
-		for n in parts:
-			if not n.ticked:
-				var v: bool = n.next_value(_ins_of(n), tick)
-				if v != n.value:
-					changed = true
-					again = true
-				n.value = v
-		if not again:
-			break
+	lv = Nets.levels(conns)   # levels after the parts switched
+	for n in parts:
+		if not n.ticked:
+			var v: bool
+			if n.type_id == "junction":
+				v = lv.get(Nets.key(n, "io"), false)
+			else:
+				v = n.next_value(Nets.inputs_of(n, lv), tick)
+			if v != n.value:
+				changed = true
+			n.value = v
 	return changed
 
 func reset_state() -> void:

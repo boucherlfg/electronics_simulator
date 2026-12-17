@@ -1,6 +1,9 @@
 extends Node2D
 ## Holds wires between pins, propagates levels and draws everything.
-## A connection is {from, fp, to, tp}: component + pin name at each end.
+## A connection is {from, fp, to, tp}: component + pin name at each end. Wires have no direction
+## (see nets.gd): connected pins form a net whose level comes from the one output on it.
+
+const Nets := preload("res://nets.gd")
 
 const CELL := 20.0
 const HOVER_DIST := 6.0
@@ -13,6 +16,7 @@ var tick := 0
 var running := true
 var rate := 4.0   # ticks per second
 var _accum := 0.0
+var _levels := {}   # net levels from the last update, for drawing
 
 func _snap(v: float) -> float:
 	return roundf(v / CELL) * CELL
@@ -24,26 +28,24 @@ func route(a: Vector2, b: Vector2, mx_override := INF) -> PackedVector2Array:
 func _kind(e: Dictionary) -> String:
 	return e.comp.pins()[e.pin].kind
 
-func connect_pins(a: Dictionary, b: Dictionary) -> void:
-	var ka := _kind(a)
-	var kb := _kind(b)
-	if a.comp == b.comp or (ka == kb and ka != "any"):
-		return
-	# who drives whom: an output drives, an input is driven; a junction ("any") takes the free role
-	var src: Dictionary
-	var dst: Dictionary
-	if ka == "out" or kb == "in":
-		src = a
-		dst = b
-	elif ka == "in" or kb == "out":
-		src = b
-		dst = a
-	else:
-		src = a   # junction to junction: the wire runs in the direction it was drawn
-		dst = b
-	# an input pin takes a single driver
-	connections = connections.filter(func(c): return not (c.to == dst.comp and c.tp == dst.pin))
-	connections.append({"from": src.comp, "fp": src.pin, "to": dst.comp, "tp": dst.pin})
+## Joins two pins with a wire. Returns "" on success or a message saying why it was refused.
+func connect_pins(a: Dictionary, b: Dictionary) -> String:
+	if a.comp == b.comp:
+		return "A wire needs two different parts."
+	if Nets.conflict(connections, a, b):
+		return "Can't connect: two outputs would drive the same wire."
+	# which end the wire is drawn from is cosmetic (it only affects routing): outputs first
+	var first: Dictionary = a
+	var second: Dictionary = b
+	if _kind(b) == "out" or _kind(a) == "in":
+		first = b
+		second = a
+	connections.append({"from": first.comp, "fp": first.pin, "to": second.comp, "tp": second.pin})
+	return ""
+
+## Would a wire from this pin onto the given wire put two outputs on one net?
+func conflicts_with_wire(start: Dictionary, wire: Dictionary) -> bool:
+	return Nets.conflict(connections, start, {"comp": wire.from, "pin": wire.fp})
 
 func remove_for(comp: Node2D) -> void:
 	connections = connections.filter(func(c): return c.from != comp and c.to != comp)
@@ -126,10 +128,11 @@ func delete_selected() -> void:
 ## the levels from the previous tick, then all of them switch together.
 func step() -> void:
 	tick += 1
+	var lv := Nets.levels(connections)
 	var snapshot := {}
 	for comp in get_tree().get_nodes_in_group("components"):
 		if comp.ticked:
-			snapshot[comp] = _inputs_of(comp)   # read everything before anything changes
+			snapshot[comp] = Nets.inputs_of(comp, lv)   # read everything before anything changes
 	var next := {}
 	for comp in snapshot:
 		next[comp] = comp.next_value(snapshot[comp], tick)
@@ -144,28 +147,20 @@ func reset_sim() -> void:
 		if comp.ticked:
 			comp.reset_state()
 
-func _inputs_of(comp: Node2D) -> Dictionary:
-	var ins := {}
-	for c in connections:
-		if c.to == comp:
-			ins[c.tp] = c.from.out_value(c.fp)
-	return ins
-
-## Parts without delay (output pins) just follow their inputs.
+## Parts without delay follow their net: junctions show its level, output pins read it.
 func update_instant() -> void:
-	var comps := get_tree().get_nodes_in_group("components")
-	# repeat so chains of instant parts (junctions) settle; the cap stops loops from hanging
-	for _pass in range(comps.size() + 1):
-		var changed := false
-		for comp in comps:
-			if not comp.ticked:
-				var v: bool = comp.next_value(_inputs_of(comp), tick)
-				if v != comp.value:
-					comp.value = v
-					comp.queue_redraw()
-					changed = true
-		if not changed:
-			break
+	_levels = Nets.levels(connections)
+	for comp in get_tree().get_nodes_in_group("components"):
+		if comp.ticked:
+			continue
+		var v: bool
+		if comp.type_id == "junction":
+			v = _levels.get(Nets.key(comp, "io"), false)
+		else:
+			v = comp.next_value(Nets.inputs_of(comp, _levels), tick)
+		if v != comp.value:
+			comp.value = v
+			comp.queue_redraw()
 
 func _process(_delta: float) -> void:
 	connections = connections.filter(func(c): return is_instance_valid(c.from) and is_instance_valid(c.to))
@@ -184,7 +179,7 @@ func _process(_delta: float) -> void:
 func _draw() -> void:
 	for i in connections.size():
 		var c: Dictionary = connections[i]
-		var col := Color(0.25, 0.85, 0.4) if c.from.out_value(c.fp) else Color(0.6, 0.65, 0.7)
+		var col := Color(0.25, 0.85, 0.4) if _levels.get(Nets.key(c.from, c.fp), false) else Color(0.6, 0.65, 0.7)
 		if selected.has(c):
 			draw_polyline(_wire_points(c), Color(1.0, 0.9, 0.3, 0.5), 6.0)
 		draw_polyline(_wire_points(c), col, 2.0)
@@ -192,5 +187,5 @@ func _draw() -> void:
 		var m := get_global_mouse_position()
 		m = Vector2(_snap(m.x), _snap(m.y))
 		var a: Vector2 = preview.comp.pin_global(preview.pin)
-		var pts := route(a, m) if _kind(preview) == "out" else route(m, a)
+		var pts := route(a, m) if _kind(preview) != "in" else route(m, a)
 		draw_polyline(pts, Color(0.5, 0.7, 1.0), 2.0)

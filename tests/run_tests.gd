@@ -198,14 +198,14 @@ func test_reset_sim_clears_gates() -> void:
 
 # ---------- wiring rules ----------
 
-func test_input_has_single_driver() -> void:
+func test_input_refuses_a_second_driver() -> void:
 	var s1 := mk("source")
 	var s2 := mk("source")
 	var o := mk("output")
 	wire(s1, "out", o, "in")
-	wire(s2, "out", o, "in")
-	check(wires.connections.size() == 1, "second wire replaces the first")
-	check(wires.connections[0].from == s2, "the new wire is the one kept")
+	var err: String = wires.connect_pins({"comp": s2, "pin": "out"}, {"comp": o, "pin": "in"})
+	check(err != "", "a message explains the refusal: '%s'" % err)
+	check(wires.connections.size() == 1 and wires.connections[0].from == s1, "the existing wire is kept, not silently replaced")
 
 func test_output_can_fan_out() -> void:
 	var s := mk("source")
@@ -218,14 +218,24 @@ func test_output_can_fan_out() -> void:
 func test_invalid_connections_rejected() -> void:
 	var s1 := mk("source")
 	var s2 := mk("source")
+	check(wires.connect_pins({"comp": s1, "pin": "out"}, {"comp": s2, "pin": "out"}) != "", "output to output is refused: two drivers")
+	check(wires.connections.is_empty(), "nothing added")
+	var j := mk("junction")
+	wire(s1, "out", j, "io")
+	check(wires.connect_pins({"comp": s2, "pin": "out"}, {"comp": j, "pin": "io"}) != "", "a second output onto a driven net is refused")
+	check(wires.connections.size() == 1, "and nothing was added")
+	var g := mk("nand")
+	check(wires.connect_pins({"comp": g, "pin": "out"}, {"comp": g, "pin": "a"}) != "", "a part cannot be wired to itself")
+
+func test_two_inputs_can_be_tied_together() -> void:
+	var s := mk("source")
 	var o1 := mk("output")
 	var o2 := mk("output")
-	wire(s1, "out", s2, "out")
-	wire(o1, "in", o2, "in")
-	check(wires.connections.is_empty(), "out->out and in->in are rejected")
-	var g := mk("nand")
-	wire(g, "out", g, "a")
-	check(wires.connections.is_empty(), "connecting a part to itself is rejected")
+	wire(s, "out", o1, "in")
+	check(wires.connect_pins({"comp": o1, "pin": "in"}, {"comp": o2, "pin": "in"}) == "", "in -> in is allowed")
+	s.value = true
+	wires.update_instant()
+	check(o1.value and o2.value, "both inputs follow the one driver")
 
 func test_wire_direction_is_normalised() -> void:
 	var s := mk("source")
@@ -1043,7 +1053,7 @@ func test_junction_connection_rules() -> void:
 	wire(s, "out", j, "io")
 	var s2 := mk("source")
 	wire(s2, "out", j, "io")
-	check(wires.connections.size() == 1 and wires.connections[0].from == s2, "a junction has a single driver")
+	check(wires.connections.size() == 1 and wires.connections[0].from == s, "a net accepts only one output")
 	wires.connections = []
 	var j2 := mk("junction")
 	wire(j, "io", j2, "io")
@@ -1316,3 +1326,177 @@ func test_stale_mx_is_ignored_after_moving_an_end() -> void:
 	o.position = Vector2(100, 200)   # now the stored x lies outside the wire's span
 	pts = wires._wire_points(c)
 	check(pts[1].x != 220.0, "stored routing dropped once it no longer fits")
+
+# ---------- nets (undirected wires) ----------
+
+const Nets := preload("res://nets.gd")
+
+func test_any_number_of_wires_on_a_junction_in_any_order() -> void:
+	var j := mk("junction")
+	var o := []
+	for i in 5:
+		o.append(mk("output"))
+	var s := mk("source")
+	# loads first, the driver last, and a load from the other side
+	for i in 5:
+		check(wires.connect_pins({"comp": o[i], "pin": "in"}, {"comp": j, "pin": "io"}) == "", "load %d attached" % i)
+	check(wires.connect_pins({"comp": j, "pin": "io"}, {"comp": s, "pin": "out"}) == "", "driver attached last, drawn from the junction")
+	check(wires.connections.size() == 6, "six wires meet at the junction")
+	s.value = true
+	wires.update_instant()
+	check(o.all(func(x): return x.value), "all five outputs follow the source")
+	check(j.value == true, "the junction shows the net level")
+
+func test_joining_two_junctions_backwards_keeps_the_driver() -> void:
+	# S -> J1, and a loose J2 with a load. Draw J2 -> J1 (the "wrong" way round).
+	var s := mk("source")
+	var j1 := mk("junction")
+	var j2 := mk("junction")
+	var o := mk("output")
+	wire(s, "out", j1, "io")
+	wire(j2, "io", o, "in")
+	check(wires.connect_pins({"comp": j2, "pin": "io"}, {"comp": j1, "pin": "io"}) == "", "joined")
+	s.value = true
+	wires.update_instant()
+	check(o.value == true, "the source still drives, whichever way the wire was drawn")
+	check(wires.connections.size() == 3, "no wire was dropped")
+
+func test_loose_branches_pick_up_the_driver_when_joined() -> void:
+	var s := mk("source")
+	var o := mk("output")
+	var a := mk("junction")
+	var b := mk("junction")
+	var c := mk("junction")
+	wire(a, "io", b, "io")
+	wire(b, "io", c, "io")
+	wire(c, "io", o, "in")
+	s.value = true
+	wires.update_instant()
+	check(o.value == false, "no driver yet: the net is low")
+	wire(a, "io", s, "out")
+	wires.update_instant()
+	check(o.value == true, "the chain is driven once the source is attached anywhere on it")
+
+func test_two_drivers_on_one_net_are_refused_even_far_apart() -> void:
+	var s1 := mk("source")
+	var s2 := mk("source")
+	var a := mk("junction")
+	var b := mk("junction")
+	var c := mk("junction")
+	wire(s1, "out", a, "io")
+	wire(a, "io", b, "io")
+	wire(s2, "out", c, "io")
+	var err: String = wires.connect_pins({"comp": b, "pin": "io"}, {"comp": c, "pin": "io"})
+	check(err != "", "joining two driven nets is refused: '%s'" % err)
+	check(wires.connections.size() == 3, "nothing added")
+
+func test_redundant_wire_inside_one_net_is_allowed() -> void:
+	var s := mk("source")
+	var a := mk("junction")
+	var b := mk("junction")
+	wire(s, "out", a, "io")
+	wire(a, "io", b, "io")
+	check(wires.connect_pins({"comp": s, "pin": "out"}, {"comp": b, "pin": "io"}) == "", "closing a loop in a net is fine")
+
+func test_undriven_net_is_low_and_input_levels() -> void:
+	var o := mk("output")
+	var j := mk("junction")
+	wire(j, "io", o, "in")
+	var lv := Nets.levels(wires.connections)
+	check(lv[Nets.key(o, "in")] == false, "no driver -> low")
+	var ins := Nets.inputs_of(o, lv)
+	check(ins == {"in": false}, "inputs_of lists the input pins only: %s" % [ins])
+
+func test_nets_members_and_conflict() -> void:
+	var s := mk("source")
+	var s2 := mk("source")
+	var j := mk("junction")
+	var o := mk("output")
+	wire(s, "out", j, "io")
+	wire(j, "io", o, "in")
+	var m := Nets.members(wires.connections, o, "in")
+	check(m.size() == 3, "three pins on the net (got %d)" % m.size())
+	check(Nets.conflict(wires.connections, {"comp": s2, "pin": "out"}, {"comp": o, "pin": "in"}), "another output conflicts with this net")
+	check(not Nets.conflict(wires.connections, {"comp": s, "pin": "out"}, {"comp": o, "pin": "in"}), "same net is no conflict")
+
+func test_gate_output_joins_branches() -> void:
+	var a := mk("source")
+	var g := mk("nand")
+	var j := mk("junction")
+	var o1 := mk("output")
+	var o2 := mk("output")
+	wire(a, "out", g, "a")
+	wire(a, "out", g, "b")
+	wire(o1, "in", j, "io")   # branches drawn from the loads towards the gate
+	wire(o2, "in", j, "io")
+	wire(j, "io", g, "out")
+	tick(3)
+	check(o1.value and o2.value, "NOT(0) = 1 reaches both loads")
+	a.value = true
+	tick(3)
+	check(not o1.value and not o2.value, "NOT(1) = 0 reaches both loads")
+
+func test_net_wiring_inside_saved_component() -> void:
+	var s := mk("source", "A")
+	var j := mk("junction")
+	var o1 := mk("output", "Y1")
+	var o2 := mk("output", "Y2")
+	s.position = Vector2(0, 0)
+	j.position = Vector2(100, 0)
+	o1.position = Vector2(200, 0)
+	o2.position = Vector2(200, 100)
+	wire(o1, "in", j, "io")
+	wire(o2, "in", j, "io")
+	wire(j, "io", s, "out")
+	Lib.defs["FAN"] = Lib.serialize(get_nodes_in_group("components"), wires.connections)
+	for c in get_nodes_in_group("components"):
+		c.free()
+	wires.connections = []
+	var src := mk("source")
+	var u := mk("custom:FAN")
+	var a := mk("output")
+	var b := mk("output")
+	wire(src, "out", u, "i_A")
+	wire(u, "o_Y1", a, "in")
+	wire(u, "o_Y2", b, "in")
+	src.value = true
+	tick(2)
+	check(a.value and b.value, "a net built in any direction works inside a saved component")
+
+func test_attach_conflicting_driver_to_wire_is_refused_without_side_effects() -> void:
+	var t := _wire_scene()
+	var main: Node2D = t.main
+	var s2 := Lib.make("source"); s2.label_name = "S2"; s2.position = Vector2(300, 300)
+	main.add_child(s2)
+	main._wires.preview = {"comp": s2, "pin": "out"}
+	main._end_wire(Vector2(300, 100))   # onto the wire that already has a source
+	check(_junctions(main).is_empty(), "no junction was inserted")
+	check(main._wires.connections.size() == 1 and main._wires.connections[0].from == t.s, "the original wire is untouched")
+	check(main._wires.preview.is_empty(), "wire drawing ended")
+	main.free()
+
+func test_refused_end_on_port_leaves_origin_clean() -> void:
+	var t := _free_wire_main()
+	var main: Node2D = t.main
+	var s2 := Lib.make("source"); s2.label_name = "S2"; s2.position = Vector2(100, 300)
+	main.add_child(s2)
+	main._wires.connect_pins({"comp": t.s, "pin": "out"}, {"comp": t.o, "pin": "in"})
+	main._start_free_wire(Vector2(300, 100))        # start from the middle of the wire
+	main._end_wire(s2.pin_global("out"))            # try to end on a second output
+	check(_junctions(main).is_empty() and main._wires.connections.size() == 1, "refused: the wire is whole again")
+	main.free()
+
+func test_undo_restores_net_wires() -> void:
+	var t := _free_wire_main()
+	var main: Node2D = t.main
+	main._commit()
+	main._wires.preview = {"comp": t.o, "pin": "in"}
+	main._end_wire(t.s.pin_global("out"))    # drawn from the input towards the output
+	check(main._wires.connections.size() == 1, "wire made")
+	main._undo()
+	check(main._wires.connections.is_empty(), "undone")
+	main._redo()
+	t.s.value = true
+	main._wires.update_instant()
+	check(main._wires.connections.size() == 1 and t.o.value == true, "redo restores a working wire")
+	main.free()
