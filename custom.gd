@@ -82,14 +82,35 @@ func next_value(ins: Dictionary, tick: int) -> bool:
 		_in_nodes[key].value = ins.get(key, false)
 	# The inner circuit settles completely within this one outer tick: keep running it
 	# until it stops changing (capped, so oscillators can't hang).
+	var before := capture_state()
 	last_changed = _settle(tick, false)
 	if last_changed:
 		# It never settled. Parts that all switch together can lock into a symmetric flip-flop
 		# (two cross-coupled NANDs that start equal swap forever, which real gates would resolve
 		# through tiny differences). Try again letting the parts switch one after the other.
+		restore_state(before)
 		last_changed = _settle(tick, true)
+	if last_changed:
+		# A true oscillator (a ring of inverters, a clock): it can never settle, so don't pretend to.
+		# Advance by a single gate delay per tick instead, so it runs at its natural speed.
+		restore_state(before)
+		last_changed = _substep(tick, false)
 	queue_redraw()
 	return _out_nodes[_out_keys[0]].value if not _out_keys.is_empty() else false
+
+## The state of everything inside (part values, recursively), to roll back a failed settle.
+func capture_state() -> Array:
+	var out := []
+	for n in parts:
+		out.append([n.value, n.capture_state() if n.has_method("capture_state") else null])
+	return [last_changed, out]
+
+func restore_state(s: Array) -> void:
+	last_changed = s[0]
+	for i in parts.size():
+		parts[i].value = s[1][i][0]
+		if s[1][i][1] != null:
+			parts[i].restore_state(s[1][i][1])
 
 ## Runs inner ticks until nothing changes. Returns true if it still had not settled (oscillating).
 func _settle(tick: int, sequential: bool) -> bool:

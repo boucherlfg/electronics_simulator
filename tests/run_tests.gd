@@ -1959,3 +1959,44 @@ func test_saved_sr_latch_resolves_at_power_up_and_holds() -> void:
 	check(not q.value and nq.value, "reset")
 	r.value = true; tick(2)
 	check(not q.value and nq.value, "holds after reset is released")
+
+func test_oscillator_inside_a_saved_component_keeps_oscillating() -> void:
+	# A NAND wired to itself never settles. A saved component must not freeze it at a fixed state:
+	# it advances one gate delay per tick, like the uncompressed circuit.
+	var parts := [{"id": "0", "type": "nand", "name": "N", "pos": [0, 0], "rot": 0},
+		{"id": "1", "type": "output", "name": "Q", "pos": [200, 0], "rot": 0}]
+	var w := [["0", "out", "0", "a"], ["0", "out", "0", "b"], ["0", "out", "1", "in"]]
+	Lib.defs["OSC"] = {"parts": parts, "wires": w}
+	var u := mk("custom:OSC", "U")
+	var q := mk("output", "q")
+	wire(u, "o_Q", q, "in")
+	var seen := []
+	for i in 8:
+		tick()
+		seen.append(q.value)
+	check(seen.has(true) and seen.has(false), "the output changes over time: %s" % [seen])
+	var flips := 0
+	for i in range(1, seen.size()):
+		if seen[i] != seen[i - 1]:
+			flips += 1
+	check(flips >= 6, "and keeps flipping every tick (%d flips)" % flips)
+
+func test_clock_built_from_a_ring_inside_a_saved_component_drives_a_toggle_ff() -> void:
+	# NOT + pass-through in a loop (a ring oscillator) wrapped as a saved component must still tick.
+	Lib.defs["NOT"] = {"parts": [{"id": "0", "type": "nand", "name": "N", "pos": [0, 0], "rot": 0},
+		{"id": "1", "type": "output", "name": "O", "pos": [200, 0], "rot": 0},
+		{"id": "2", "type": "source", "name": "S", "pos": [-200, 0], "rot": 0}],
+		"wires": [["2", "out", "0", "a"], ["2", "out", "0", "b"], ["0", "out", "1", "in"]]}
+	Lib.defs["CLK"] = {"parts": [{"id": "0", "type": "custom:NOT", "name": "A", "pos": [0, 0], "rot": 0},
+		{"id": "1", "type": "custom:NOT", "name": "B", "pos": [100, 0], "rot": 0},
+		{"id": "2", "type": "custom:NOT", "name": "C", "pos": [200, 0], "rot": 0},
+		{"id": "3", "type": "output", "name": "Q", "pos": [300, 0], "rot": 0}],
+		"wires": [["0", "o_O", "1", "i_S"], ["1", "o_O", "2", "i_S"], ["2", "o_O", "0", "i_S"], ["2", "o_O", "3", "in"]]}
+	var u := mk("custom:CLK", "U")
+	var q := mk("output", "q")
+	wire(u, "o_Q", q, "in")
+	var seen := []
+	for i in 20:
+		tick()
+		seen.append(q.value)
+	check(seen.has(true) and seen.has(false), "a three-inverter ring clock oscillates: %s" % [seen])
