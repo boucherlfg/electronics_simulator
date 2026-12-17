@@ -4,6 +4,7 @@ extends SceneTree
 ## Exits with code 1 if any check fails.
 
 const Lib := preload("res://lib.gd")
+const Log := preload("res://log.gd")
 const WiresScript := preload("res://wires.gd")
 
 var _failures := 0
@@ -2177,3 +2178,86 @@ func test_overwriting_with_renamed_ports_repairs_other_circuits() -> void:
 	var w: Array = Lib.defs["USER"].wires
 	check(w[0][3] == "i_S1" and w[1][1] == "o_O1", "USER now points at the renamed ports (%s)" % [w])
 	main.free()
+
+
+# ---------- console and warnings ----------
+
+func test_log_records_counts_and_formats() -> void:
+	Log.clear()
+	Log.warn("careful")
+	Log.warn("careful")
+	Log.error("boom", "    at somewhere (x.gd:1)")
+	check(Log.entries.size() == 2, "identical consecutive entries are merged")
+	check(Log.entries[0].count == 2, "merged entry counts repeats")
+	check(Log.unseen_errors == 1, "one unseen error")
+	var t := Log.text()
+	check(t.contains("careful") and t.contains("(x2)") and t.contains("boom") and t.contains("at somewhere"), "text has messages, count and trace (%s)" % t)
+	check(Log.count_level("error") == 1, "count_level")
+	Log.clear()
+	check(Log.entries.is_empty() and Log.unseen_errors == 0, "clear empties it")
+
+func test_log_ingests_browser_errors() -> void:
+	Log.clear()
+	var raw := JSON.stringify([
+		{"l": "warn", "m": "just chatter", "s": "", "k": "console"},
+		{"l": "error", "m": "SCRIPT ERROR: Invalid access\n   at: _compile (custom.gd:5)", "s": "", "k": "console"},
+		{"l": "error", "m": "boom (a.js:1)", "s": "Error: boom\n at f (a.js:1)", "k": "js"}])
+	Log.ingest_json(raw)
+	check(Log.entries.size() == 2, "chatter is filtered out (%d)" % Log.entries.size())
+	check(Log.entries[0].msg.contains("Invalid access") and Log.entries[0].trace.contains("_compile"), "multi-line message split into message and trace")
+	check(Log.entries[1].trace.contains("at f"), "JS stack kept as trace")
+	Log.ingest_json("not json")   # must not crash
+	Log.clear()
+
+func test_port_diff_and_users() -> void:
+	var main := _spawn_main()
+	Lib.defs["INV"] = _inv_def("S2", "O2")
+	Lib.defs["USER"] = _user_of_inv("i_S2", "o_O2")
+	main._clear_grid()
+	var s := Lib.make("source"); s.label_name = "S1"
+	var o := Lib.make("output"); o.label_name = "O2"
+	main.add_child(s); main.add_child(o)
+	var d := Lib.port_diff("INV", [s, o])
+	check(d.removed == ["i_S2"] and d.added == ["i_S1"], "diff names the renamed input (%s)" % [d])
+	check(Lib.users_of("INV") == ["USER"], "users_of finds USER")
+	check(main._replace_hint("INV").contains("i_S2") and main._replace_hint("INV").contains("USER"), "dialog hint warns about ports and users")
+	check(main._replace_hint("NEW") == "", "no hint for a new name")
+	main.free()
+
+func test_renaming_a_port_warns_in_log() -> void:
+	Log.clear()
+	var main := _spawn_main()
+	Lib.defs["INV"] = _inv_def("S2", "O2")
+	Lib.defs["USER"] = _user_of_inv("i_S2", "o_O2")
+	main._clear_grid()
+	var s := Lib.make("source"); s.label_name = "S1"
+	var n := Lib.make("nand"); n.position = Vector2(150, 0)
+	var o := Lib.make("output"); o.label_name = "O2"; o.position = Vector2(300, 0)
+	main.add_child(s); main.add_child(n); main.add_child(o)
+	main._wires.connect_pins({"comp": s, "pin": "out"}, {"comp": n, "pin": "a"})
+	main._wires.connect_pins({"comp": s, "pin": "out"}, {"comp": n, "pin": "b"})
+	main._wires.connect_pins({"comp": n, "pin": "out"}, {"comp": o, "pin": "in"})
+	main._save_component("INV")
+	var found := false
+	for e in Log.entries:
+		if e.level == "warn" and e.msg.contains("Ports of 'INV' changed") and e.msg.contains("USER"):
+			found = true
+	check(found, "a warning about the changed ports was logged (%s)" % Log.text())
+	main.free()
+	Log.clear()
+
+func test_console_toggles_and_shows_log() -> void:
+	Log.clear()
+	var main := _spawn_main()
+	check(not main._console.visible, "console starts hidden")
+	Log.error("kaboom", "    at x (y.gd:2)")
+	main._refresh_console()
+	check(main._console_btn.text == "Console (1)", "button shows the unseen error count (%s)" % main._console_btn.text)
+	main._toggle_console()
+	check(main._console.visible, "console opens")
+	check(main._console_text.text.contains("kaboom") and main._console_text.text.contains("y.gd:2"), "console shows the error with trace")
+	check(main._console_btn.text == "Console", "badge cleared once seen")
+	main._toggle_console()
+	check(not main._console.visible, "console closes")
+	main.free()
+	Log.clear()

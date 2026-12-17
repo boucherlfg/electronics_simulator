@@ -1,6 +1,7 @@
 extends Node2D
 
 const Lib := preload("res://lib.gd")
+const Log := preload("res://log.gd")
 const CELL := 20.0
 const CLICK_SLOP := 4.0   # screen px of movement still counted as a click
 
@@ -12,6 +13,12 @@ var _pal_type := ""          # palette button currently held down
 var _pal_row: Control = null   # its row, for saved components
 var _pal_reordered := false
 var _save_dialog: Control
+var _console: Control
+var _console_text: TextEdit
+var _console_btn: Button
+var _console_version := -1
+var _last_error_toast := -100000
+var _poll_acc := 0.0
 var _wires: Node2D
 var _sim_refresh: Callable
 const PIN_RADIUS := 10.0
@@ -52,6 +59,8 @@ func _ready() -> void:
 	_build_info()
 	_build_sim_bar()
 	_build_save_dialog()
+	_build_console()
+	_hook_browser_console()
 	_hist = [_snapshot_entry()]
 	_hist_i = 0
 
@@ -180,6 +189,13 @@ func _build_sim_bar() -> void:
 	clear.focus_mode = Control.FOCUS_NONE
 	_style_button(clear)
 	row.add_child(clear)
+	_console_btn = Button.new()
+	_console_btn.text = "Console"
+	_console_btn.tooltip_text = "Show or hide the console: errors and warnings you can copy (key: `)"
+	_console_btn.focus_mode = Control.FOCUS_NONE
+	_style_button(_console_btn)
+	_console_btn.pressed.connect(_toggle_console)
+	row.add_child(_console_btn)
 	save.pressed.connect(func():
 		_save_dialog.visible = true
 		_save_dialog.find_child("NameEdit", true, false).grab_focus())
@@ -217,6 +233,12 @@ func _build_sim_bar() -> void:
 	refresh.call()
 
 func _process(_delta: float) -> void:
+	Log.clock = "tick %d" % _wires.tick
+	_poll_acc += _delta
+	if _poll_acc >= 0.3:
+		_poll_acc = 0.0
+		_poll_browser_log()
+	_refresh_console()
 	_wires.hint = _wire_hint() if not _wires.preview.is_empty() else {}
 	if _undo_btn != null:
 		_undo_btn.disabled = _hist_i <= 0
@@ -447,7 +469,129 @@ func _small_button(text: String, tip: String, disabled: bool, on_press: Callable
 
 var _toast_label: Label = null
 
-func _toast(text: String, color := Color(1, 0.5, 0.5)) -> void:
+# ---------- console ----------
+
+func _build_console() -> void:
+	var panel := PanelContainer.new()
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.08, 0.09, 0.12, 0.97)
+	bg.border_color = Color(1.0, 0.2, 0.2)
+	bg.set_border_width_all(2)
+	bg.set_corner_radius_all(4)
+	bg.set_content_margin_all(8)
+	panel.add_theme_stylebox_override("panel", bg)
+	panel.visible = false
+	$UI.add_child(panel)
+	panel.anchor_left = 0.0
+	panel.anchor_right = 1.0
+	panel.anchor_top = 1.0
+	panel.anchor_bottom = 1.0
+	panel.offset_left = 10.0
+	panel.offset_right = -10.0
+	panel.offset_top = -330.0
+	panel.offset_bottom = -64.0
+	_console = panel
+	var col := VBoxContainer.new()
+	panel.add_child(col)
+	var head := HBoxContainer.new()
+	col.add_child(head)
+	var title := Label.new()
+	title.text = "Console"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	head.add_child(_small_button("Copy all", "Copy the whole log to the clipboard", false, func():
+		DisplayServer.clipboard_set(Log.text())
+		_toast("Console copied to the clipboard", Color(0.5, 0.9, 0.6))))
+	head.add_child(_small_button("Clear", "Empty the log", false, func(): Log.clear()))
+	head.add_child(_small_button("Close", "Hide the console", false, _toggle_console))
+	_console_text = TextEdit.new()
+	_console_text.editable = false
+	_console_text.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_console_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_console_text.custom_minimum_size = Vector2(0, 200)
+	_console_text.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
+	_console_text.add_theme_color_override("font_readonly_color", Color(0.85, 0.88, 0.92))
+	col.add_child(_console_text)
+
+func _toggle_console() -> void:
+	_console.visible = not _console.visible
+	if _console.visible:
+		Log.unseen_errors = 0
+		_console_version = -1
+	_refresh_console()
+
+func _refresh_console() -> void:
+	if _console_btn == null:
+		return
+	var errors := Log.unseen_errors
+	_console_btn.text = "Console (%d)" % errors if errors > 0 else "Console"
+	_console_btn.add_theme_color_override("font_color", Color(1, 0.45, 0.45) if errors > 0 else Color(1, 1, 1))
+	if not _console.visible:
+		return
+	Log.unseen_errors = 0
+	if _console_version != Log.version:
+		_console_version = Log.version
+		_console_text.text = Log.text() if not Log.entries.is_empty() else "Nothing to report. Errors and warnings appear here."
+		_console_text.scroll_vertical = _console_text.get_line_count()   # follow the newest entry
+
+## In the browser, engine and script errors only go to the page's JavaScript console. Hook it so
+## they show up in our console too (see Log.ingest_json).
+func _hook_browser_console() -> void:
+	if not OS.has_feature("web"):
+		return
+	JavaScriptBridge.eval("""
+(function () {
+  if (window.__esimHooked) return;
+  window.__esimHooked = true;
+  window.__esimLog = [];
+  function text(args) {
+    return Array.prototype.map.call(args, function (a) {
+      if (a && a.stack) return a.stack;
+      if (typeof a === 'string') return a;
+      try { return JSON.stringify(a); } catch (e) { return String(a); }
+    }).join(' ');
+  }
+  function push(level, kind, msg, stack) {
+    window.__esimLog.push({l: level, k: kind, m: msg, s: stack || ''});
+    if (window.__esimLog.length > 200) window.__esimLog.shift();
+  }
+  var oe = console.error, ow = console.warn;
+  console.error = function () { push('error', 'console', text(arguments), ''); oe.apply(console, arguments); };
+  console.warn = function () { push('warn', 'console', text(arguments), ''); ow.apply(console, arguments); };
+  window.addEventListener('error', function (e) {
+    push('error', 'js', e.message + ' (' + e.filename + ':' + e.lineno + ')', (e.error && e.error.stack) || '');
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    push('error', 'js', 'Unhandled promise rejection: ' + (e.reason && (e.reason.message || e.reason)), (e.reason && e.reason.stack) || '');
+  });
+})();
+""", true)
+
+func _poll_browser_log() -> void:
+	if not OS.has_feature("web"):
+		return
+	var raw = JavaScriptBridge.eval("(function(){var a=window.__esimLog||[];window.__esimLog=[];return JSON.stringify(a);})()", true)
+	if raw is String and raw != "[]":
+		var before := Log.count_level("error")
+		Log.ingest_json(raw)
+		_warn_about_new_errors(Log.count_level("error") - before)
+
+## A new error while the console is closed: say so, at most every few seconds.
+func _warn_about_new_errors(new_errors: int) -> void:
+	if new_errors <= 0 or _console.visible:
+		return
+	if Time.get_ticks_msec() - _last_error_toast < 4000:
+		return
+	_last_error_toast = Time.get_ticks_msec()
+	_toast("An error occurred. Press Console (bottom bar) for details.", Color(1, 0.5, 0.5), false)
+
+func _toast(text: String, color := Color(1, 0.5, 0.5), log_it := true) -> void:
+	if not log_it:
+		pass
+	elif color.g < 0.85:   # red and amber toasts are refusals and problems: keep them in the console
+		Log.warn(text)
+	else:
+		Log.info(text)
 	if _toast_label != null and is_instance_valid(_toast_label):
 		_toast_label.queue_free()
 	var l := Label.new()
@@ -926,6 +1070,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_delete_selection()
 			KEY_D:
 				_duplicate_selection()
+			KEY_QUOTELEFT:
+				_toggle_console()
 			KEY_W:
 				_set_wire_mode(not _wire_mode)
 			KEY_R:
@@ -938,6 +1084,7 @@ func _unhandled_input(event: InputEvent) -> void:
 						_sel.erase(c)
 						_decompose(c)
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		get_viewport().gui_release_focus()   # e.g. leave the console text so shortcuts work on the grid again
 		var wp := get_global_mouse_position()
 		var ctrl: bool = event.ctrl_pressed or event.meta_pressed
 		var kids := get_children()
@@ -1094,7 +1241,7 @@ func _build_save_dialog() -> void:
 	col.add_child(hint)
 	name_edit.text_changed.connect(func(t):
 		var n := Lib.normalize_name(t)
-		hint.text = "This replaces the existing '%s'." % n if Lib.defs.has(n) else "")
+		hint.text = _replace_hint(n))
 	var msg := Label.new()
 	msg.add_theme_color_override("font_color", Color(1, 0.4, 0.4))
 	col.add_child(msg)
@@ -1125,6 +1272,27 @@ func _build_save_dialog() -> void:
 
 ## Saves the grid as a component (replacing one with the same name). "/" in the name makes
 ## folders. Returns "" on success, or a message saying why it could not be saved.
+## Text about what saving under `n` does: replaces an existing circuit, and which ports change.
+func _replace_hint(n: String) -> String:
+	if not Lib.defs.has(n):
+		return ""
+	var t := "This replaces the existing '%s'." % n
+	var d := Lib.port_diff(n, _components())
+	if not d.removed.is_empty() or not d.added.is_empty():
+		t += "\nPorts change: %s" % _diff_text(d)
+		var users := Lib.users_of(n)
+		if not users.is_empty():
+			t += "\nUsed by: %s. Their wires are re-pointed where unambiguous." % ", ".join(users)
+	return t
+
+func _diff_text(d: Dictionary) -> String:
+	var bits := []
+	if not d.removed.is_empty():
+		bits.append("removed " + ", ".join(d.removed))
+	if not d.added.is_empty():
+		bits.append("added " + ", ".join(d.added))
+	return "; ".join(bits)
+
 func _save_component(raw_name: String) -> String:
 	var def_name := Lib.normalize_name(raw_name)
 	var comps := _components()
@@ -1132,6 +1300,7 @@ func _save_component(raw_name: String) -> String:
 	if err != "":
 		return err
 	var existed := Lib.defs.has(def_name)
+	var diff := Lib.port_diff(def_name, comps) if existed else {"removed": [], "added": []}
 	Lib.defs[def_name] = Lib.serialize(comps, _wires.connections)
 	# if a port was renamed, point the wires of other circuits at its new name where that is unambiguous
 	var repaired := Lib.repair_all() if existed else 0
@@ -1146,4 +1315,10 @@ func _save_component(raw_name: String) -> String:
 	if repaired > 0:
 		note += " (re-pointed wires in %d other circuit%s to its renamed ports)" % [repaired, "" if repaired == 1 else "s"]
 	_toast(note, Color(0.5, 0.9, 0.6))
+	if not diff.removed.is_empty() or not diff.added.is_empty():
+		var warn := "Ports of '%s' changed: %s." % [def_name, _diff_text(diff)]
+		var users := Lib.users_of(def_name)
+		if not users.is_empty():
+			warn += " Used by %s: check their wiring." % ", ".join(users)
+		_toast(warn, Color(1, 0.8, 0.3))
 	return ""

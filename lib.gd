@@ -6,6 +6,7 @@ const OutputScript := preload("res://output.gd")
 const NandScript := preload("res://nand.gd")
 const CustomScript := preload("res://custom.gd")
 const JunctionScript := preload("res://junction.gd")
+const Log := preload("res://log.gd")
 static var save_path := "user://components.json"   # overridable for tests
 
 static var defs := {}   # name -> {parts: [...], wires: [...]}
@@ -325,6 +326,7 @@ static func merge_defs(incoming: Dictionary) -> Dictionary:
 	if err != "":
 		for n in added:
 			defs.erase(n)
+		Log.error("Pasted circuits were refused: " + err)
 		return {"err": err, "added": []}
 	if not added.is_empty():
 		save_defs()
@@ -388,6 +390,9 @@ static func repair_def(def_name: String) -> int:
 		if names.size() == free.size():
 			for i in names.size():
 				remap[id + "|" + names[i]] = free[i]
+				Log.warn("In '%s': port '%s' of part '%s' (%s) no longer exists; its wires now use '%s'%s." % [
+					def_name, names[i], by_id[id].name, by_id[id].type.substr(7), free[i],
+					" (matched by order, please check)" if names.size() > 1 else ""])
 	var keep := []
 	for w in d.wires:
 		var ok := true
@@ -403,6 +408,8 @@ static func repair_def(def_name: String) -> int:
 				w[side[1]] = remap[id + "|" + pin]
 			else:
 				ok = false
+				Log.warn("In '%s': dropped a wire to port '%s' of part '%s' (%s): it no longer exists and could not be matched." % [
+					def_name, pin, by_id[id].name, by_id[id].type.substr(7)])
 		if ok:
 			keep.append(w)
 	d.wires = keep
@@ -414,3 +421,47 @@ static func repair_all() -> int:
 	for n in defs:
 		total += repair_def(n)
 	return total
+
+## Ports (as pin names) a circuit saved from `comps` would have.
+static func ports_of_parts(comps: Array) -> Dictionary:
+	var ins := []
+	var outs := []
+	for c in comps:
+		if c.type_id == "source":
+			ins.append("i_" + c.label_name)
+		elif c.type_id == "output":
+			outs.append("o_" + c.label_name)
+	return {"in": ins, "out": outs}
+
+## How saving `comps` over the existing circuit `def_name` changes its ports: {removed, added}.
+static func port_diff(def_name: String, comps: Array) -> Dictionary:
+	var old := {"in": [], "out": []}
+	if defs.has(def_name):
+		for p in defs[def_name].parts:
+			if p.type == "source":
+				old["in"].append("i_" + p.name)
+			elif p.type == "output":
+				old["out"].append("o_" + p.name)
+	var new := ports_of_parts(comps)
+	var removed := []
+	var added := []
+	for k in ["in", "out"]:
+		for n in old[k]:
+			if not new[k].has(n):
+				removed.append(n)
+		for n in new[k]:
+			if not old[k].has(n):
+				added.append(n)
+	return {"removed": removed, "added": added}
+
+## Saved circuits that contain `def_name` directly.
+static func users_of(def_name: String) -> Array:
+	var out := []
+	for n in defs:
+		if n == def_name:
+			continue
+		for p in defs[n].parts:
+			if p.type == "custom:" + def_name:
+				out.append(n)
+				break
+	return out
