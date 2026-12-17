@@ -203,6 +203,7 @@ func _build_sim_bar() -> void:
 	refresh.call()
 
 func _process(_delta: float) -> void:
+	_wires.hint = _wire_hint() if not _wires.preview.is_empty() else {}
 	if _undo_btn != null:
 		_undo_btn.disabled = _hist_i <= 0
 		_redo_btn.disabled = _hist_i >= _hist.size() - 1
@@ -630,6 +631,28 @@ func _junction_on_wire(c: Dictionary, wp: Vector2) -> Node2D:
 		p.y = clampf(p.y, minf(pts[seg].y, pts[seg + 1].y), maxf(pts[seg].y, pts[seg + 1].y))
 	j.position = p
 	return j
+
+## What releasing the mouse would connect to right now, for the hover feedback while drawing a wire:
+## {kind: "pin"|"wire"|"empty"|"body", pos, wire?}.
+func _wire_hint(wp := get_global_mouse_position()) -> Dictionary:
+	var start: Dictionary = _wires.preview
+	var pin := _pin_at(wp, true)
+	if not pin.is_empty():
+		if pin.comp == start.comp:
+			return {}
+		return {"kind": "pin", "pos": pin.comp.pin_global(pin.pin)}
+	if _top_component_at(wp) != null:
+		var top := _top_component_at(wp)
+		return {"kind": "body", "pos": wp, "rect": Rect2(top.global_position - top.rot_half() - Vector2(5, 5), top.rot_half() * 2 + Vector2(10, 10))}
+	var target: Dictionary = _wires.wire_at(wp)
+	if not target.is_empty():
+		var ghost := _junction_on_wire(target, wp)
+		var pos := ghost.position
+		remove_child(ghost)
+		ghost.free()
+		return {"kind": "wire", "pos": pos, "wire": target,
+			"bad": _wires.conflicts_with_wire(start, target)}
+	return {"kind": "empty", "pos": _snap(wp)}
 
 ## Mouse released while drawing a wire: connect to the pin under it; or, on a wire, attach to it
 ## through a new junction; or, on empty space, end the wire in a new junction.

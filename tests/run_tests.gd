@@ -1696,3 +1696,24 @@ func test_wire_drop_within_ten_pixels_of_a_wire_attaches() -> void:
 	main._wires.update_instant()
 	check(o2.value, "a drop 8 px beside the wire still connects")
 	main.free()
+
+func test_wire_hover_hint() -> void:
+	var t := _wire_scene()
+	var main: Node2D = t.main
+	var o2 := Lib.make("output"); o2.label_name = "O2"; o2.position = Vector2(300, 300)
+	main.add_child(o2)
+	main._wires.preview = {"comp": o2, "pin": "in"}
+	var n := main.get_child_count()
+	var h: Dictionary = main._wire_hint(Vector2(300, 104))
+	check(h.kind == "wire" and not h.bad and h.pos == Vector2(300, 100), "over a wire: ghost point on it")
+	check(main.get_child_count() == n, "hint leaves no junction behind")
+	check(main._wire_hint(t.o.pin_global("in")).kind == "pin", "over a pin")
+	check(main._wire_hint(t.s.position).kind == "body", "over a body")
+	check(main._wire_hint(Vector2(303, 417)).kind == "empty", "over empty space")
+	check(main._wire_hint(o2.pin_global("in")).is_empty(), "own pin: no hint")
+	main._wires.preview = {"comp": t.s, "pin": "out"}   # a second output onto the driven wire
+	var s2 := Lib.make("source"); s2.label_name = "B"; s2.position = Vector2(100, 300)
+	main.add_child(s2)
+	main._wires.preview = {"comp": s2, "pin": "out"}
+	check(main._wire_hint(Vector2(300, 100)).bad, "conflicting driver is flagged")
+	main.free()

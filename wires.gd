@@ -9,6 +9,7 @@ const CELL := 20.0
 const HOVER_DIST := 10.0
 
 var connections: Array = []
+var hint: Dictionary = {}      # what a wire being drawn would attach to (see main._wire_hint)
 var preview: Dictionary = {}   # {comp, pin} while the user drags a new wire
 var selected: Array = []   # selected connections (dictionaries from `connections`)
 
@@ -192,3 +193,26 @@ func _draw() -> void:
 		var a: Vector2 = preview.comp.pin_global(preview.pin)
 		var pts := route(a, m) if _kind(preview) != "in" else route(m, a)
 		draw_polyline(pts, Color(0.5, 0.7, 1.0), 2.0)
+	_draw_hint()
+
+func _draw_hint() -> void:
+	if hint.is_empty():
+		return
+	var ok := Color(0.4, 1.0, 0.6)
+	var bad := Color(1.0, 0.35, 0.35)
+	var z: float = 1.0 / get_canvas_transform().x.x   # keep marks the same size on screen
+	match hint.kind:
+		"pin":
+			draw_arc(hint.pos, 13.0 * z, 0.0, TAU, 32, ok, 3.0 * z)
+		"wire":
+			var col := bad if hint.bad else ok
+			draw_polyline(_wire_points(hint.wire), Color(col, 0.55), 6.0 * z)
+			draw_circle(hint.pos, 6.0 * z, col)
+		"empty":
+			draw_arc(hint.pos, 6.0 * z, 0.0, TAU, 20, Color(0.6, 0.75, 1.0, 0.8), 2.0 * z)
+		"body":
+			draw_rect(hint.rect, bad, false, 3.0 * z)
+			var m: Vector2 = hint.pos
+			var d := 8.0 * z
+			draw_line(m - Vector2(d, d), m + Vector2(d, d), bad, 3.0 * z)
+			draw_line(m - Vector2(d, -d), m + Vector2(d, -d), bad, 3.0 * z)
