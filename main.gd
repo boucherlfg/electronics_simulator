@@ -616,7 +616,19 @@ func _start_free_wire(wp: Vector2) -> bool:
 func _junction_on_wire(c: Dictionary, wp: Vector2) -> Node2D:
 	var j := Lib.make("junction")
 	add_child(j)
-	j.position = _snap(_wires.closest_on_wire(c, wp).point)
+	var hit: Dictionary = _wires.closest_on_wire(c, wp)
+	var p: Vector2 = hit.point
+	# Snap only along the wire, never across it: a segment that is off the grid (a vertical run
+	# halfway between two pins, say) would otherwise leave the junction beside the wire.
+	var pts: PackedVector2Array = _wires.wire_points(c)
+	var seg: int = hit.seg
+	if absf(pts[seg].y - pts[seg + 1].y) < 0.01:   # horizontal run
+		p.x = snappedf(p.x, CELL)
+		p.x = clampf(p.x, minf(pts[seg].x, pts[seg + 1].x), maxf(pts[seg].x, pts[seg + 1].x))
+	else:
+		p.y = snappedf(p.y, CELL)
+		p.y = clampf(p.y, minf(pts[seg].y, pts[seg + 1].y), maxf(pts[seg].y, pts[seg + 1].y))
+	j.position = p
 	return j
 
 ## Mouse released while drawing a wire: connect to the pin under it; or, on a wire, attach to it
@@ -630,7 +642,9 @@ func _end_wire(wp: Vector2) -> void:
 	if not pin.is_empty():
 		if pin.comp != start.comp:
 			err = _wires.connect_pins(start, pin)
-	elif _top_component_at(wp) == null:
+	elif _top_component_at(wp) != null:
+		err = "Release on a pin (or on empty space / a wire) to connect."
+	else:
 		var j: Node2D = null
 		var target: Dictionary = _wires.wire_at(wp)
 		if not target.is_empty():

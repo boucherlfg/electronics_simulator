@@ -1661,3 +1661,38 @@ func test_save_validation_errors_are_returned() -> void:
 	_simple_circuit(main)
 	check(main._save_component("  /  ") != "", "a name of only slashes is refused")
 	main.free()
+
+func test_attach_to_off_grid_wire_run_lands_on_the_wire() -> void:
+	var main := _spawn_main()
+	var s := Lib.make("source"); s.label_name = "A"; s.position = Vector2(100, 100)
+	var o := Lib.make("output"); o.label_name = "O"; o.position = Vector2(320, 260)
+	var o2 := Lib.make("output"); o2.label_name = "O2"; o2.position = Vector2(200, 400)
+	main.add_child(s); main.add_child(o); main.add_child(o2)
+	main._wires.connect_pins({"comp": s, "pin": "out"}, {"comp": o, "pin": "in"})
+	var pts: PackedVector2Array = main._wires.wire_points(main._wires.connections[0])
+	var vx := 0.0   # x of the vertical run
+	for i in range(pts.size() - 1):
+		if absf(pts[i].x - pts[i + 1].x) < 0.01 and absf(pts[i].y - pts[i + 1].y) > 1.0:
+			vx = pts[i].x
+	var y := (pts[1].y + pts[2].y) / 2.0 + 3.0
+	main._wires.preview = {"comp": o2, "pin": "in"}
+	main._end_wire(Vector2(vx + 4.0, y))
+	var js := _junctions(main)
+	check(js.size() == 1, "one junction")
+	check(js.size() == 1 and absf(js[0].position.x - vx) < 0.01, "junction sits exactly on the vertical run (x=%s vs %s)" % [js[0].position.x if js.size() else -1, vx])
+	s.value = true
+	main._wires.update_instant()
+	check(o.value and o2.value, "the new branch carries the signal")
+	main.free()
+
+func test_wire_drop_within_ten_pixels_of_a_wire_attaches() -> void:
+	var t := _wire_scene()
+	var main: Node2D = t.main
+	var o2 := Lib.make("output"); o2.label_name = "O2"; o2.position = Vector2(300, 300)
+	main.add_child(o2)
+	main._wires.preview = {"comp": o2, "pin": "in"}
+	main._end_wire(Vector2(300, 108))
+	t.s.value = true
+	main._wires.update_instant()
+	check(o2.value, "a drop 8 px beside the wire still connects")
+	main.free()

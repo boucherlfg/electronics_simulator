@@ -6,7 +6,7 @@ extends Node2D
 const Nets := preload("res://nets.gd")
 
 const CELL := 20.0
-const HOVER_DIST := 6.0
+const HOVER_DIST := 10.0
 
 var connections: Array = []
 var preview: Dictionary = {}   # {comp, pin} while the user drags a new wire
@@ -58,6 +58,9 @@ func _mx_for(c: Dictionary, a: Vector2, b: Vector2) -> float:
 		if m >= minf(a.x, b.x) - 0.01 and m <= maxf(a.x, b.x) + 0.01:
 			return m
 	return INF
+
+func wire_points(c: Dictionary) -> PackedVector2Array:
+	return _wire_points(c)
 
 func _wire_points(c: Dictionary) -> PackedVector2Array:
 	var a: Vector2 = c.from.pin_global(c.fp)
