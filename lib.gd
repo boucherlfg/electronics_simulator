@@ -107,6 +107,50 @@ static func set_order(names: Array) -> void:
 	defs = reordered
 	save_defs()
 
+## Renames saved components: map is old name -> new name. Keeps palette order, rewrites the
+## references inside other definitions and saves. Returns an error message, or "" on success
+## (nothing is changed on error).
+static func rename_many(map: Dictionary) -> String:
+	var targets := {}
+	for old in map:
+		var nn: String = map[old]
+		if nn == "" or normalize_name(nn) != nn:
+			return "Give it a name."
+		if defs.has(nn):
+			return "'%s' already exists." % nn
+		if targets.has(nn):
+			return "Two circuits would get the name '%s'." % nn
+		targets[nn] = true
+		for other in defs:
+			if map.has(other):
+				continue
+			if other.begins_with(nn + "/") or nn.begins_with(other + "/"):
+				return "'%s' can't be both a circuit and a folder." % nn
+		for other in targets:
+			if other != nn and (other.begins_with(nn + "/") or nn.begins_with(other + "/")):
+				return "'%s' can't be both a circuit and a folder." % nn
+	var reordered := {}
+	for n in defs:
+		reordered[map.get(n, n)] = defs[n]
+	defs = reordered
+	for n in defs:
+		for p in defs[n].parts:
+			if p.type.begins_with("custom:") and map.has(p.type.substr(7)):
+				p.type = "custom:" + map[p.type.substr(7)]
+	save_defs()
+	return ""
+
+## The renames that turn the circuit `old` (or, for a folder, everything under it) into `new`.
+static func rename_map(old: String, new_path: String, is_folder: bool) -> Dictionary:
+	var map := {}
+	if not is_folder:
+		map[old] = new_path
+		return map
+	for n in defs:
+		if n.begins_with(old + "/"):
+			map[n] = new_path + n.substr(old.length())
+	return map
+
 ## Does saved component `name` use `target` anywhere inside it (at any depth)?
 static func _uses(name: String, target: String, seen: Dictionary) -> bool:
 	if seen.has(name) or not defs.has(name):

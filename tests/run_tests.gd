@@ -1717,3 +1717,83 @@ func test_wire_hover_hint() -> void:
 	main._wires.preview = {"comp": s2, "pin": "out"}
 	check(main._wire_hint(Vector2(300, 100)).bad, "conflicting driver is flagged")
 	main.free()
+
+func test_rename_circuit_updates_palette_instances_and_undo() -> void:
+	var main := _spawn_main()
+	_simple_circuit(main)
+	main._save_component("buf")
+	main._clear_grid()
+	main._on_palette_down("custom:buf")
+	main._dragged = null
+	main._commit()
+	check(main.rename_saved("buf", "lib / buffer", false) == "", "renamed")
+	check(not Lib.defs.has("buf") and Lib.defs.has("lib/buffer"), "definition moved to the new path")
+	var c: Node2D = main._components()[0]
+	check(c.type_id == "custom:lib/buffer" and c.def_name == "lib/buffer", "placed instance follows the rename")
+	check(main._open_folders.has("lib"), "the new folder is open")
+	check(main._palette_names(main._custom_box) == ["lib/buffer"], "palette shows the new name")
+	main._clear_grid()
+	main._undo()   # restores the part from history under its new type id
+	check(main._components().size() == 1 and main._components()[0].type_id == "custom:lib/buffer", "undo history follows the rename")
+	main.free()
+
+func test_rename_rejects_clashes_and_keeps_order() -> void:
+	var main := _spawn_main()
+	_simple_circuit(main)
+	main._save_component("a")
+	main._save_component("b")
+	main._save_component("c")
+	check(main.rename_saved("a", "b", false) != "", "existing name refused")
+	check(main.rename_saved("a", "  ", false) != "", "empty name refused")
+	check(main.rename_saved("a", "c/x", false) != "", "can't make a circuit that is also a folder")
+	check(Lib.defs.keys() == ["a", "b", "c"], "nothing changed on error")
+	check(main.rename_saved("b", "bee", false) == "", "ok")
+	check(Lib.defs.keys() == ["a", "bee", "c"], "keeps its place in the list")
+	check(main.rename_saved("a", "a", false) == "", "same name is a no-op")
+	main.free()
+
+func test_rename_updates_circuits_that_use_it() -> void:
+	var main := _spawn_main()
+	_simple_circuit(main)
+	main._save_component("inner")
+	main._clear_grid()
+	main._on_palette_down("custom:inner")
+	main._dragged = null
+	var s := Lib.make("source"); s.label_name = "I"; s.position = Vector2(-200, 0); main.add_child(s)
+	var o := Lib.make("output"); o.label_name = "Q"; o.position = Vector2(300, 0); main.add_child(o)
+	main._save_component("outer")
+	check(main.rename_saved("inner", "core", false) == "", "renamed")
+	var types := []
+	for p in Lib.defs["outer"].parts:
+		types.append(p.type)
+	check(types.has("custom:core") and not types.has("custom:inner"), "the other circuit now refers to the new name")
+	main._clear_grid()
+	main._on_palette_down("custom:outer")   # still builds
+	main._dragged = null
+	check(main._components().size() == 1, "outer can still be placed")
+	main._decompose(main._components()[0])
+	check(main._components().any(func(c): return c.type_id == "custom:core"), "decomposing gives the renamed inner part")
+	main.free()
+
+func test_rename_folder_moves_everything_under_it() -> void:
+	var main := _spawn_main()
+	_simple_circuit(main)
+	main._save_component("gates/basic/buf")
+	main._save_component("gates/wire")
+	main._save_component("top")
+	check(main.rename_saved("gates", "logic", true) == "", "folder renamed")
+	check(Lib.defs.keys() == ["logic/basic/buf", "logic/wire", "top"], "all circuits moved, order kept (got %s)" % [Lib.defs.keys()])
+	check(main._open_folders.has("logic") and not main._open_folders.has("gates"), "open state follows")
+	check(main.rename_saved("logic/basic", "logic/wire", true) != "", "clash inside the folder refused")
+	check(main.rename_saved("logic", "top", true) != "", "can't turn a folder into an existing circuit's name")
+	main.free()
+
+func test_rename_persists() -> void:
+	var main := _spawn_main()
+	_simple_circuit(main)
+	main._save_component("old")
+	main.rename_saved("old", "new", false)
+	Lib.defs = {}
+	Lib.load_defs()
+	check(Lib.defs.has("new") and not Lib.defs.has("old"), "stored under the new name")
+	main.free()

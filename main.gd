@@ -238,9 +238,10 @@ func _fill_palette(parent: Control, entries: Array) -> void:
 		var header := Button.new()
 		header.text = ("[-] " if open else "[+] ") + e.label
 		header.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		header.tooltip_text = "Click to open or close; drag up or down to reorder"
+		header.tooltip_text = "Click to open or close; drag up or down to reorder; right-click to rename"
 		_style_button(header)
 		header.button_down.connect(_palette_press.bind("folder:" + e.path, wrapper))
+		header.gui_input.connect(_palette_right_click.bind(e.path, true, wrapper))
 		wrapper.add_child(header)
 		var margin := MarginContainer.new()
 		margin.add_theme_constant_override("margin_left", 16)
@@ -256,10 +257,11 @@ func _item_row(def_name: String, label: String) -> Control:
 	row.set_meta("def_name", def_name)
 	var b := Button.new()
 	b.text = "%s (drag me)" % label
-	b.tooltip_text = "%s\nDrag out to place it; drag up or down inside the list to reorder" % def_name
+	b.tooltip_text = "%s\nDrag out to place it; drag up or down inside the list to reorder; right-click to rename" % def_name
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_button(b)
 	b.button_down.connect(_palette_press.bind("custom:" + def_name, row))
+	b.gui_input.connect(_palette_right_click.bind(def_name, false, row))
 	row.add_child(b)
 	row.add_child(_small_button("x", "Remove from the component list", false, func():
 		var err := Lib.remove_def(def_name)
@@ -268,6 +270,86 @@ func _item_row(def_name: String, label: String) -> Control:
 		else:
 			_rebuild_custom_palette()))
 	return row
+
+## Right-click on a palette entry: rename it in place (the full path is editable, so "/" moves it).
+func _palette_right_click(event: InputEvent, path: String, is_folder: bool, row: Control) -> void:
+	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT):
+		return
+	_pal_type = ""
+	_pal_row = null
+	var button: Button = row.get_child(0)
+	var edit := LineEdit.new()
+	edit.text = path
+	edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	edit.name = "PaletteRename"
+	row.add_child(edit)
+	row.move_child(edit, 0)
+	button.visible = false
+	edit.grab_focus()
+	edit.select_all()
+	var done := [false]
+	var finish := func(apply: bool):
+		if done[0]:
+			return
+		done[0] = true
+		var err := ""
+		if apply:
+			err = rename_saved(path, edit.text, is_folder)
+		if err != "":
+			_toast(err)
+		if is_instance_valid(edit):
+			edit.queue_free()
+		if is_instance_valid(button):
+			button.visible = true
+	edit.text_submitted.connect(func(_t): finish.call(true))
+	edit.focus_exited.connect(func(): finish.call(false))
+	edit.gui_input.connect(func(ev):
+		if ev is InputEventKey and ev.pressed and ev.keycode == KEY_ESCAPE:
+			finish.call(false)
+			get_viewport().set_input_as_handled())
+
+## Renames a saved circuit (or a whole folder) and everything that refers to it: other saved
+## circuits, parts already on the grid and the undo history. Returns an error message or "".
+func rename_saved(old: String, raw_new: String, is_folder: bool) -> String:
+	var new_path := Lib.normalize_name(raw_new)
+	if new_path == old:
+		return ""
+	var map := Lib.rename_map(old, new_path, is_folder)
+	if map.is_empty():
+		return "Nothing to rename."
+	if is_folder and (new_path == "" or Lib.defs.has(new_path)):
+		return "Give it a name." if new_path == "" else "'%s' already exists." % new_path
+	var err := Lib.rename_many(map)
+	if err != "":
+		return err
+	for c in get_children():
+		if not c.is_in_group("components") or not c.type_id.begins_with("custom:"):
+			continue
+		var cur: String = c.type_id.substr(7)
+		if map.has(cur):
+			c.type_id = "custom:" + map[cur]
+			c.def_name = map[cur]
+			c.queue_redraw()
+		for p in c.def.get("parts", []):
+			if p.type.begins_with("custom:") and map.has(p.type.substr(7)):
+				p.type = "custom:" + map[p.type.substr(7)]
+	for i in _hist.size():
+		for k in ["key", "full"]:
+			for o in map:
+				_hist[i][k] = _hist[i][k].replace(JSON.stringify("custom:" + o), JSON.stringify("custom:" + map[o]))
+	if is_folder:
+		var opened := {}
+		for f in _open_folders:
+			opened[new_path + f.substr(old.length()) if (f == old or f.begins_with(old + "/")) else f] = true
+		_open_folders = opened
+	var parts := new_path.split("/")
+	var acc := ""
+	for i in parts.size() - (0 if is_folder else 1):
+		acc = parts[i] if acc == "" else acc + "/" + parts[i]
+		_open_folders[acc] = true
+	_rebuild_custom_palette()
+	_toast("Renamed to '%s'" % new_path, Color(0.5, 0.9, 0.6))
+	return ""
 
 func _toggle_folder(path: String) -> void:
 	if _open_folders.has(path):
