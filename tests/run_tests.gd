@@ -968,3 +968,200 @@ func test_history_is_capped() -> void:
 		main._commit()
 	check(main._hist.size() <= main.HISTORY_LIMIT, "history is capped at %d" % main.HISTORY_LIMIT)
 	main.free()
+
+# ---------- junctions / free wires ----------
+
+func test_junction_passes_signal_instantly() -> void:
+	var s := mk("source")
+	var j1 := mk("junction")
+	var j2 := mk("junction")
+	var o := mk("output")
+	wire(s, "out", j1, "io")
+	wire(j1, "io", j2, "io")
+	wire(j2, "io", o, "in")
+	check(wires.connections.size() == 3, "all three wires accepted")
+	s.value = true
+	wires.update_instant()   # no tick needed
+	check(o.value == true, "signal crosses two junctions with no delay")
+	s.value = false
+	wires.update_instant()
+	check(o.value == false, "and back")
+
+func test_junction_chain_order_does_not_matter() -> void:
+	# created in reverse order so a single pass in node order would fail
+	var o := mk("output")
+	var j2 := mk("junction")
+	var j1 := mk("junction")
+	var s := mk("source")
+	wire(j2, "io", o, "in")
+	wire(j1, "io", j2, "io")
+	wire(s, "out", j1, "io")
+	s.value = true
+	wires.update_instant()
+	check(o.value == true, "chain settles regardless of node order")
+
+func test_junction_fans_out_and_branches() -> void:
+	var s := mk("source")
+	var j := mk("junction")
+	var o1 := mk("output")
+	var o2 := mk("output")
+	wire(s, "out", j, "io")
+	wire(j, "io", o1, "in")
+	wire(j, "io", o2, "in")
+	s.value = true
+	wires.update_instant()
+	check(o1.value and o2.value, "one junction drives several inputs")
+
+func test_junction_between_gate_and_output() -> void:
+	var a := mk("source")
+	var g := mk("nand")
+	var j := mk("junction")
+	var o := mk("output")
+	wire(a, "out", g, "a")
+	wire(a, "out", g, "b")
+	wire(g, "out", j, "io")
+	wire(j, "io", o, "in")
+	tick(2)
+	check(o.value == true, "NOT(0)=1 through a junction")
+	a.value = true
+	tick(2)
+	check(o.value == false, "NOT(1)=0 through a junction")
+
+func test_junction_connection_rules() -> void:
+	var s := mk("source")
+	var o := mk("output")
+	var j := mk("junction")
+	wire(s, "out", j, "io")
+	check(wires.connections.size() == 1 and wires.connections[0].from == s and wires.connections[0].to == j, "output -> junction: the junction is driven")
+	wires.connections = []
+	wire(j, "io", o, "in")
+	check(wires.connections.size() == 1 and wires.connections[0].from == j, "junction -> input: the junction drives")
+	wires.connections = []
+	wire(o, "in", j, "io")   # dragged from the input side
+	check(wires.connections.size() == 1 and wires.connections[0].from == j and wires.connections[0].to == o, "input -> junction: the junction drives")
+	wires.connections = []
+	wire(s, "out", j, "io")
+	var s2 := mk("source")
+	wire(s2, "out", j, "io")
+	check(wires.connections.size() == 1 and wires.connections[0].from == s2, "a junction has a single driver")
+	wires.connections = []
+	var j2 := mk("junction")
+	wire(j, "io", j2, "io")
+	check(wires.connections.size() == 1 and wires.connections[0].from == j and wires.connections[0].to == j2, "junction -> junction runs the way it was drawn")
+	wires.connections = []
+	var s3 := mk("source")
+	wire(s, "out", s3, "out")
+	check(wires.connections.is_empty(), "output -> output is still rejected")
+	wire(j, "io", j, "io")
+	check(wires.connections.is_empty(), "a junction cannot connect to itself")
+
+func test_junction_inside_saved_component() -> void:
+	var o := mk("output", "Y")
+	var j := mk("junction")
+	var s := mk("source", "A")
+	o.position = Vector2(300, 0)
+	j.position = Vector2(150, 0)
+	s.position = Vector2(0, 0)
+	wire(s, "out", j, "io")
+	wire(j, "io", o, "in")
+	Lib.defs["WIREJ"] = Lib.serialize(get_nodes_in_group("components"), wires.connections)
+	for c in get_nodes_in_group("components"):
+		c.free()
+	wires.connections = []
+	var src := mk("source")
+	var u := mk("custom:WIREJ")
+	var out := mk("output")
+	wire(src, "out", u, "i_A")
+	wire(u, "o_Y", out, "in")
+	src.value = true
+	tick(2)
+	check(out.value == true, "signal passes through a saved component that contains a junction")
+
+func _free_wire_main() -> Dictionary:
+	var main := _spawn_main()
+	var s := Lib.make("source"); s.label_name = "A"; s.position = Vector2(100, 100)
+	var o := Lib.make("output"); o.label_name = "O"; o.position = Vector2(500, 100)
+	main.add_child(s)
+	main.add_child(o)
+	return {"main": main, "s": s, "o": o}
+
+func _junctions(main: Node2D) -> Array:
+	return main._components().filter(func(c): return c.type_id == "junction")
+
+func test_drag_from_port_to_empty_space_makes_a_junction() -> void:
+	var t := _free_wire_main()
+	var main: Node2D = t.main
+	main._wires.preview = {"comp": t.s, "pin": "out"}
+	main._end_wire(Vector2(303, 217))
+	var js := _junctions(main)
+	check(js.size() == 1, "a junction was created")
+	check(js[0].position == Vector2(300, 220), "snapped to the grid")
+	check(main._wires.connections.size() == 1 and main._wires.connections[0].from == t.s and main._wires.connections[0].to == js[0], "wire runs from the port to the junction")
+	check(main._wires.preview.is_empty(), "wire drawing finished")
+	main.free()
+
+func test_drag_from_input_port_to_empty_space() -> void:
+	var t := _free_wire_main()
+	var main: Node2D = t.main
+	main._wires.preview = {"comp": t.o, "pin": "in"}
+	main._end_wire(Vector2(300, 100))
+	var js := _junctions(main)
+	check(js.size() == 1 and main._wires.connections[0].from == js[0] and main._wires.connections[0].to == t.o, "junction drives the input")
+	main.free()
+
+func test_shift_drag_from_empty_space_draws_a_free_wire() -> void:
+	var t := _free_wire_main()
+	var main: Node2D = t.main
+	check(main._start_free_wire(Vector2(100, 300)), "started on empty space")
+	main._end_wire(Vector2(300, 300))
+	var js := _junctions(main)
+	check(js.size() == 2, "a junction at each end (got %d)" % js.size())
+	check(main._wires.connections.size() == 1, "one wire between them")
+	main.free()
+
+func test_free_wire_released_where_it_started_is_cancelled() -> void:
+	var t := _free_wire_main()
+	var main: Node2D = t.main
+	main._start_free_wire(Vector2(100, 300))
+	main._end_wire(Vector2(102, 298))
+	check(_junctions(main).is_empty() and main._wires.connections.is_empty(), "nothing left behind")
+	main.free()
+
+func test_free_wire_cannot_start_on_a_part() -> void:
+	var t := _free_wire_main()
+	var main: Node2D = t.main
+	check(not main._start_free_wire(Vector2(100, 100)), "not on top of a component")
+	main.free()
+
+func test_wire_can_end_on_an_existing_junction_and_port() -> void:
+	var t := _free_wire_main()
+	var main: Node2D = t.main
+	main._start_free_wire(Vector2(300, 300))
+	main._end_wire(Vector2(340, 300))                    # free wire between two junctions
+	var js := _junctions(main)
+	main._wires.preview = {"comp": t.s, "pin": "out"}
+	main._end_wire(Vector2(300, 300))                    # connect the source to the first junction
+	check(main._wires.connections.size() == 2 and _junctions(main).size() == 2, "joined an existing junction, no new one")
+	main._wires.preview = {"comp": js[1], "pin": "io"}
+	main._end_wire(t.o.pin_global("in"))                 # and the far junction to the output
+	check(main._wires.connections.size() == 3, "junction wired to an input port")
+	t.s.value = true
+	main._wires.update_instant()
+	check(t.o.value == true, "signal flows source -> junction -> junction -> output")
+	main.free()
+
+func test_junctions_work_with_undo_and_duplicate() -> void:
+	var t := _free_wire_main()
+	var main: Node2D = t.main
+	main._commit()
+	main._wires.preview = {"comp": t.s, "pin": "out"}
+	main._end_wire(Vector2(300, 100))
+	check(_junctions(main).size() == 1, "junction created")
+	main._undo()
+	check(_junctions(main).is_empty() and main._wires.connections.is_empty(), "undo removes the junction and its wire")
+	main._redo()
+	check(_junctions(main).size() == 1 and main._wires.connections.size() == 1, "redo brings them back")
+	main._select_rect(Rect2(Vector2(0, 0), Vector2(400, 200)), false)
+	main._duplicate_selection()
+	check(_junctions(main).size() == 2, "junctions are duplicated with the selection")
+	main.free()

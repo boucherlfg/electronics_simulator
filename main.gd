@@ -20,6 +20,7 @@ var _box_add := false
 var _box_start := Vector2.ZERO
 var _box_screen := Vector2.ZERO
 var _overlay: Node2D
+var _wire_origin_junction: Node2D = null   # junction created by Shift+press for the wire being drawn
 var _hist: Array = []        # undo history: [{key, full}] (JSON strings)
 var _hist_i := 0
 var _next_uid := 1
@@ -320,11 +321,11 @@ func _decompose(c: Node2D) -> void:
 	_commit()
 
 ## Topmost pin under a world position: {comp, pin} or {}.
-func _pin_at(wp: Vector2) -> Dictionary:
+func _pin_at(wp: Vector2, include_junctions := false) -> Dictionary:
 	var kids := get_children()
 	kids.reverse()
 	for c in kids:
-		if c.is_in_group("components"):
+		if c.is_in_group("components") and (include_junctions or c.type_id != "junction"):
 			for pin_name in c.pins():
 				if c.pin_global(pin_name).distance_to(wp) <= PIN_RADIUS:
 					return {"comp": c, "pin": pin_name}
@@ -507,6 +508,40 @@ func _duplicate_selection() -> void:
 		c.selected = true
 	_commit()
 
+## Shift+press on empty space: start a wire from a new junction there.
+func _start_free_wire(wp: Vector2) -> bool:
+	if _top_component_at(wp) != null:
+		return false
+	var j := Lib.make("junction")
+	add_child(j)
+	j.position = _snap(wp)
+	_wire_origin_junction = j
+	_wires.preview = {"comp": j, "pin": "io"}
+	return true
+
+## Mouse released while drawing a wire: connect to the pin under it, or end the wire in a new
+## junction if it was released on empty space. Releasing where it started cancels.
+func _end_wire(wp: Vector2) -> void:
+	var start: Dictionary = _wires.preview
+	_wires.preview = {}
+	var pin := _pin_at(wp, true)
+	if not pin.is_empty():
+		if pin.comp != start.comp:
+			_wires.connect_pins(start, pin)
+	elif _top_component_at(wp) == null:
+		var j := Lib.make("junction")
+		add_child(j)
+		j.position = _snap(wp)
+		_wires.connect_pins(start, {"comp": j, "pin": "io"})
+	# a junction made for this wire that ended up with no wire is not kept
+	var origin := _wire_origin_junction
+	_wire_origin_junction = null
+	if origin != null and is_instance_valid(origin):
+		var used: bool = _wires.connections.any(func(c): return c.from == origin or c.to == origin)
+		if not used:
+			origin.queue_free()
+	_commit()
+
 func _top_component_at(wp: Vector2) -> Node2D:
 	var kids := get_children()
 	kids.reverse()   # topmost = last added
@@ -558,9 +593,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				_start_rename(c)
 				return
 		if not event.double_click:
-			var pin := _pin_at(wp)
+			var pin := _pin_at(wp, event.shift_pressed)   # Shift also grabs junctions
 			if not pin.is_empty():
 				_wires.preview = pin
+				return
+			if event.shift_pressed and _start_free_wire(wp):
 				return
 		var comp := _top_component_at(wp)
 		if comp != null:
@@ -602,11 +639,7 @@ func _input(event: InputEvent) -> void:
 			_pal_row = null
 	if not _wires.preview.is_empty():
 		if event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			var pin := _pin_at(get_global_mouse_position())
-			if not pin.is_empty():
-				_wires.connect_pins(_wires.preview, pin)
-				_commit()
-			_wires.preview = {}
+			_end_wire(get_global_mouse_position())
 		return
 	if _boxing:
 		if event is InputEventMouseMotion:

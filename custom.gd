@@ -111,12 +111,17 @@ func _substep(tick: int) -> bool:
 		if n.value != next[n] or n.get("last_changed") == true:
 			changed = true
 		n.value = next[n]
-	for n in parts:
-		if not n.ticked:
-			var v: bool = n.next_value(_ins_of(n), tick)
-			if v != n.value:
-				changed = true
-			n.value = v
+	for _pass in range(parts.size() + 1):   # chains of instant parts (junctions) settle
+		var again := false
+		for n in parts:
+			if not n.ticked:
+				var v: bool = n.next_value(_ins_of(n), tick)
+				if v != n.value:
+					changed = true
+					again = true
+				n.value = v
+		if not again:
+			break
 	return changed
 
 func reset_state() -> void:

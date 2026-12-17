@@ -25,10 +25,22 @@ func _kind(e: Dictionary) -> String:
 	return e.comp.pins()[e.pin].kind
 
 func connect_pins(a: Dictionary, b: Dictionary) -> void:
-	if a.comp == b.comp or _kind(a) == _kind(b):
+	var ka := _kind(a)
+	var kb := _kind(b)
+	if a.comp == b.comp or (ka == kb and ka != "any"):
 		return
-	var src: Dictionary = a if _kind(a) == "out" else b
-	var dst: Dictionary = b if _kind(a) == "out" else a
+	# who drives whom: an output drives, an input is driven; a junction ("any") takes the free role
+	var src: Dictionary
+	var dst: Dictionary
+	if ka == "out" or kb == "in":
+		src = a
+		dst = b
+	elif ka == "in" or kb == "out":
+		src = b
+		dst = a
+	else:
+		src = a   # junction to junction: the wire runs in the direction it was drawn
+		dst = b
 	# an input pin takes a single driver
 	connections = connections.filter(func(c): return not (c.to == dst.comp and c.tp == dst.pin))
 	connections.append({"from": src.comp, "fp": src.pin, "to": dst.comp, "tp": dst.pin})
@@ -92,12 +104,19 @@ func _inputs_of(comp: Node2D) -> Dictionary:
 
 ## Parts without delay (output pins) just follow their inputs.
 func update_instant() -> void:
-	for comp in get_tree().get_nodes_in_group("components"):
-		if not comp.ticked:
-			var v: bool = comp.next_value(_inputs_of(comp), tick)
-			if v != comp.value:
-				comp.value = v
-				comp.queue_redraw()
+	var comps := get_tree().get_nodes_in_group("components")
+	# repeat so chains of instant parts (junctions) settle; the cap stops loops from hanging
+	for _pass in range(comps.size() + 1):
+		var changed := false
+		for comp in comps:
+			if not comp.ticked:
+				var v: bool = comp.next_value(_inputs_of(comp), tick)
+				if v != comp.value:
+					comp.value = v
+					comp.queue_redraw()
+					changed = true
+		if not changed:
+			break
 
 func _process(_delta: float) -> void:
 	connections = connections.filter(func(c): return is_instance_valid(c.from) and is_instance_valid(c.to))

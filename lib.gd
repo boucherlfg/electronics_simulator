@@ -5,6 +5,7 @@ const SourceScript := preload("res://source.gd")
 const OutputScript := preload("res://output.gd")
 const NandScript := preload("res://nand.gd")
 const CustomScript := preload("res://custom.gd")
+const JunctionScript := preload("res://junction.gd")
 static var save_path := "user://components.json"   # overridable for tests
 
 static var defs := {}   # name -> {parts: [...], wires: [...]}
@@ -15,6 +16,7 @@ static func make(type: String) -> Node2D:
 		"source": n = SourceScript.new()
 		"output": n = OutputScript.new()
 		"nand": n = NandScript.new()
+		"junction": n = JunctionScript.new()
 		_:
 			if type.begins_with("custom:") and defs.has(type.substr(7)):
 				n = CustomScript.new()
@@ -28,6 +30,7 @@ static func prefix(type: String) -> String:
 		"source": return "S"
 		"output": return "O"
 		"nand": return "N"
+		"junction": return "J"
 	return "U"
 
 static func load_defs() -> void:
