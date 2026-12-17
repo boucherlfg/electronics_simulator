@@ -20,6 +20,9 @@ var _box_add := false
 var _box_start := Vector2.ZERO
 var _box_screen := Vector2.ZERO
 var _overlay: Node2D
+var _wire_mode := false          # plain drags draw wires instead of selecting
+var _wire_btn: Button
+var _split_backup: Dictionary = {}   # when a wire was started from the middle of another wire
 var _wire_origin_junction: Node2D = null   # junction created by Shift+press for the wire being drawn
 var _hist: Array = []        # undo history: [{key, full}] (JSON strings)
 var _hist_i := 0
@@ -141,6 +144,14 @@ func _build_sim_bar() -> void:
 	_style_button(_redo_btn)
 	_redo_btn.pressed.connect(_redo)
 	row.add_child(_redo_btn)
+	_wire_btn = Button.new()
+	_wire_btn.text = "Wire"
+	_wire_btn.toggle_mode = true
+	_wire_btn.tooltip_text = "Wire mode (W): drag on empty space or on a wire to draw a wire"
+	_wire_btn.focus_mode = Control.FOCUS_NONE
+	_style_button(_wire_btn)
+	_wire_btn.toggled.connect(_set_wire_mode)
+	row.add_child(_wire_btn)
 	var save := Button.new()
 	save.text = "Save as component"
 	save.focus_mode = Control.FOCUS_NONE
@@ -371,7 +382,7 @@ func _snapshot(with_values: bool) -> Dictionary:
 	var wires := []
 	for w in _wires.connections:
 		if is_instance_valid(w.from) and is_instance_valid(w.to) and w.from.uid != 0 and w.to.uid != 0:
-			wires.append([w.from.uid, w.fp, w.to.uid, w.tp])
+			wires.append([w.from.uid, w.fp, w.to.uid, w.tp, w.get("mx")])
 	return {"parts": parts, "wires": wires}
 
 func _snapshot_entry() -> Dictionary:
@@ -432,7 +443,10 @@ func _restore(state: Dictionary) -> void:
 		var a = keep.get(int(w[0]))
 		var b = keep.get(int(w[2]))
 		if a != null and b != null:
-			_wires.connections.append({"from": a, "fp": w[1], "to": b, "tp": w[3]})
+			var conn := {"from": a, "fp": w[1], "to": b, "tp": w[3]}
+			if w.size() > 4 and w[4] != null:
+				conn["mx"] = float(w[4])
+			_wires.connections.append(conn)
 
 # ---------- selection ----------
 
@@ -501,26 +515,46 @@ func _duplicate_selection() -> void:
 		copies.append(n)
 	for w in _wires.connections.duplicate():
 		if map.has(w.from) and map.has(w.to):
-			_wires.connections.append({"from": map[w.from], "fp": w.fp, "to": map[w.to], "tp": w.tp})
+			var copy := {"from": map[w.from], "fp": w.fp, "to": map[w.to], "tp": w.tp}
+			if w.has("mx"):
+				copy["mx"] = w.mx
+			_wires.connections.append(copy)
 	_clear_selection()
 	_sel = copies
 	for c in copies:
 		c.selected = true
 	_commit()
 
-## Shift+press on empty space: start a wire from a new junction there.
+## Starts a wire from nothing: from a new junction on empty space, or from a new junction
+## inserted into the wire under the mouse. Returns false if a part is in the way.
 func _start_free_wire(wp: Vector2) -> bool:
 	if _top_component_at(wp) != null:
 		return false
-	var j := Lib.make("junction")
-	add_child(j)
-	j.position = _snap(wp)
+	_split_backup = {}
+	var j: Node2D
+	var target: Dictionary = _wires.wire_at(wp)
+	if not target.is_empty():
+		j = _junction_on_wire(target, wp)
+		var halves: Dictionary = _wires.split_wire(target, j)
+		_split_backup = {"orig": target, "split": halves, "junction": j}
+	else:
+		j = Lib.make("junction")
+		add_child(j)
+		j.position = _snap(wp)
 	_wire_origin_junction = j
 	_wires.preview = {"comp": j, "pin": "io"}
 	return true
 
-## Mouse released while drawing a wire: connect to the pin under it, or end the wire in a new
-## junction if it was released on empty space. Releasing where it started cancels.
+## A new junction placed on a wire at the grid point nearest to `wp`.
+func _junction_on_wire(c: Dictionary, wp: Vector2) -> Node2D:
+	var j := Lib.make("junction")
+	add_child(j)
+	j.position = _snap(_wires.closest_on_wire(c, wp).point)
+	return j
+
+## Mouse released while drawing a wire: connect to the pin under it; or, on a wire, attach to it
+## through a new junction; or, on empty space, end the wire in a new junction.
+## Releasing where it started cancels.
 func _end_wire(wp: Vector2) -> void:
 	var start: Dictionary = _wires.preview
 	_wires.preview = {}
@@ -529,18 +563,35 @@ func _end_wire(wp: Vector2) -> void:
 		if pin.comp != start.comp:
 			_wires.connect_pins(start, pin)
 	elif _top_component_at(wp) == null:
-		var j := Lib.make("junction")
-		add_child(j)
-		j.position = _snap(wp)
+		var j: Node2D
+		var target: Dictionary = _wires.wire_at(wp)
+		if not target.is_empty():
+			j = _junction_on_wire(target, wp)
+			_wires.split_wire(target, j)
+		else:
+			j = Lib.make("junction")
+			add_child(j)
+			j.position = _snap(wp)
 		_wires.connect_pins(start, {"comp": j, "pin": "io"})
-	# a junction made for this wire that ended up with no wire is not kept
+	# tidy up after a wire that was started from nothing or from a wire and went nowhere
 	var origin := _wire_origin_junction
 	_wire_origin_junction = null
 	if origin != null and is_instance_valid(origin):
-		var used: bool = _wires.connections.any(func(c): return c.from == origin or c.to == origin)
-		if not used:
+		var touching: Array = _wires.connections.filter(func(c): return c.from == origin or c.to == origin)
+		if not _split_backup.is_empty() and _split_backup.junction == origin:
+			if touching.size() <= 2:   # only the two halves of the split wire: put it back
+				_wires.merge_split(_split_backup.orig, _split_backup.split, origin)
+				origin.queue_free()
+		elif touching.is_empty():
 			origin.queue_free()
+	_split_backup = {}
 	_commit()
+
+func _set_wire_mode(on: bool) -> void:
+	_wire_mode = on
+	Input.set_default_cursor_shape(Input.CURSOR_CROSS if on else Input.CURSOR_ARROW)
+	if _wire_btn != null:
+		_wire_btn.set_pressed_no_signal(on)
 
 func _top_component_at(wp: Vector2) -> Node2D:
 	var kids := get_children()
@@ -561,6 +612,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		_finish_rename(false)
 		_clear_selection()
+		_set_wire_mode(false)
 	if event is InputEventKey and event.pressed and (event.ctrl_pressed or event.meta_pressed) \
 			and (event.keycode == KEY_Z or event.keycode == KEY_Y):
 		if event.keycode == KEY_Y or event.shift_pressed:
@@ -574,6 +626,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_delete_selection()
 			KEY_D:
 				_duplicate_selection()
+			KEY_W:
+				_set_wire_mode(not _wire_mode)
 			KEY_R:
 				for c in _targets():
 					c.rotate_cw()
@@ -593,11 +647,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				_start_rename(c)
 				return
 		if not event.double_click:
-			var pin := _pin_at(wp, event.shift_pressed)   # Shift also grabs junctions
+			var free_draw: bool = event.shift_pressed or _wire_mode   # Shift or Wire mode: wires from anywhere
+			var pin := _pin_at(wp, free_draw)
 			if not pin.is_empty():
 				_wires.preview = pin
 				return
-			if event.shift_pressed and _start_free_wire(wp):
+			if free_draw and _start_free_wire(wp):
 				return
 		var comp := _top_component_at(wp)
 		if comp != null:

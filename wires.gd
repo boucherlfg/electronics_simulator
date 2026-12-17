@@ -17,8 +17,8 @@ var _accum := 0.0
 func _snap(v: float) -> float:
 	return roundf(v / CELL) * CELL
 
-func route(a: Vector2, b: Vector2) -> PackedVector2Array:
-	var mx := _snap((a.x + b.x) / 2.0)
+func route(a: Vector2, b: Vector2, mx_override := INF) -> PackedVector2Array:
+	var mx := _snap((a.x + b.x) / 2.0) if mx_override == INF else mx_override
 	return PackedVector2Array([a, Vector2(mx, a.y), Vector2(mx, b.y), b])
 
 func _kind(e: Dictionary) -> String:
@@ -48,8 +48,57 @@ func connect_pins(a: Dictionary, b: Dictionary) -> void:
 func remove_for(comp: Node2D) -> void:
 	connections = connections.filter(func(c): return c.from != comp and c.to != comp)
 
+## The vertical run of a wire. Split wires remember the original one so they keep their shape;
+## it is ignored if the ends have moved so that it no longer lies between them.
+func _mx_for(c: Dictionary, a: Vector2, b: Vector2) -> float:
+	if c.has("mx") and c.mx != null:
+		var m: float = c.mx
+		if m >= minf(a.x, b.x) - 0.01 and m <= maxf(a.x, b.x) + 0.01:
+			return m
+	return INF
+
 func _wire_points(c: Dictionary) -> PackedVector2Array:
-	return route(c.from.pin_global(c.fp), c.to.pin_global(c.tp))
+	var a: Vector2 = c.from.pin_global(c.fp)
+	var b: Vector2 = c.to.pin_global(c.tp)
+	return route(a, b, _mx_for(c, a, b))
+
+## Closest point on a wire to a world position: {point, seg} (seg = index of the segment).
+func closest_on_wire(c: Dictionary, wp: Vector2) -> Dictionary:
+	var pts := _wire_points(c)
+	var best := INF
+	var out := {"point": pts[0], "seg": 0}
+	for i in range(pts.size() - 1):
+		var q := Geometry2D.get_closest_point_to_segment(wp, pts[i], pts[i + 1])
+		var d := wp.distance_to(q)
+		if d < best:
+			best = d
+			out = {"point": q, "seg": i}
+	return out
+
+## Replaces wire `c` by two wires that meet at junction `j` (which must sit on the wire).
+## Both halves keep the original routing so the wire does not change shape.
+func split_wire(c: Dictionary, j: Node2D) -> Dictionary:
+	var a: Vector2 = c.from.pin_global(c.fp)
+	var b: Vector2 = c.to.pin_global(c.tp)
+	var mx0 := _mx_for(c, a, b)
+	if mx0 == INF:
+		mx0 = _snap((a.x + b.x) / 2.0)
+	var seg: int = closest_on_wire({"from": c.from, "fp": c.fp, "to": c.to, "tp": c.tp, "mx": mx0}, j.position).seg
+	var ca := {"from": c.from, "fp": c.fp, "to": j, "tp": "io", "mx": j.position.x if seg == 0 else mx0}
+	var cb := {"from": j, "fp": "io", "to": c.to, "tp": c.tp, "mx": j.position.x if seg == 2 else mx0}
+	connections.erase(c)
+	selected.erase(c)
+	connections.append(ca)
+	connections.append(cb)
+	return {"a": ca, "b": cb}
+
+## Undoes split_wire (used when a wire started from a wire is cancelled).
+func merge_split(orig: Dictionary, split: Dictionary, j: Node2D) -> void:
+	connections.erase(split.a)
+	connections.erase(split.b)
+	connections.append(orig)
+
+
 
 func _dist_to_wire(p: Vector2, pts: PackedVector2Array) -> float:
 	var best := INF

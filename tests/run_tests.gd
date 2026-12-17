@@ -1165,3 +1165,154 @@ func test_junctions_work_with_undo_and_duplicate() -> void:
 	main._duplicate_selection()
 	check(_junctions(main).size() == 2, "junctions are duplicated with the selection")
 	main.free()
+
+# ---------- wires attached to wires, wire mode ----------
+
+## Source at (100,100), output at (500,100) -> one straight wire along y=100.
+func _wire_scene() -> Dictionary:
+	var t := _free_wire_main()
+	t.main._wires.connect_pins({"comp": t.s, "pin": "out"}, {"comp": t.o, "pin": "in"})
+	return t
+
+func _on_segment(p: Vector2, pts: PackedVector2Array) -> bool:
+	for i in range(pts.size() - 1):
+		if Geometry2D.get_closest_point_to_segment(p, pts[i], pts[i + 1]).distance_to(p) < 0.5:
+			return true
+	return false
+
+func test_split_wire_keeps_signal_and_shape() -> void:
+	var s := mk("source")
+	var o := mk("output")
+	s.position = Vector2(0, 0)
+	o.position = Vector2(400, 200)
+	wire(s, "out", o, "in")
+	var c: Dictionary = wires.connections[0]
+	var orig: PackedVector2Array = wires._wire_points(c).duplicate()
+	var j := mk("junction")
+	j.position = Vector2(200, 100)   # on the vertical run of the Z-shaped wire
+	check(_on_segment(j.position, orig), "test setup: junction lies on the original wire")
+	wires.split_wire(c, j)
+	check(wires.connections.size() == 2, "wire replaced by two halves")
+	var all := PackedVector2Array()
+	for w in wires.connections:
+		all.append_array(wires._wire_points(w))
+	for v in orig:
+		check(_on_segment(v, all), "original vertex %s is still on the wire" % [v])
+	s.value = true
+	wires.update_instant()
+	check(o.value == true, "signal passes through the new junction")
+
+func test_split_on_horizontal_runs_keeps_shape() -> void:
+	for x in [100.0, 340.0]:   # on the first / last horizontal run
+		_cleanup()
+		_fresh()
+		var s := mk("source")
+		var o := mk("output")
+		s.position = Vector2(0, 0)
+		o.position = Vector2(400, 200)
+		wire(s, "out", o, "in")
+		var c: Dictionary = wires.connections[0]
+		var orig: PackedVector2Array = wires._wire_points(c).duplicate()
+		var j := mk("junction")
+		j.position = Vector2(x, 0 if x < 200.0 else 200)
+		check(_on_segment(j.position, orig), "setup: junction on the wire at x=%s" % x)
+		wires.split_wire(c, j)
+		var all := PackedVector2Array()
+		for w in wires.connections:
+			all.append_array(wires._wire_points(w))
+		var ok := true
+		for v in orig:
+			ok = ok and _on_segment(v, all)
+		check(ok, "shape preserved when splitting at x=%s" % x)
+		# and nothing sticks out: every point of the new wires lies on the original wire
+		var ok2 := true
+		for v in all:
+			ok2 = ok2 and _on_segment(v, orig)
+		check(ok2, "no detour added when splitting at x=%s" % x)
+
+func test_attach_input_port_to_existing_wire() -> void:
+	var t := _wire_scene()
+	var main: Node2D = t.main
+	var o2 := Lib.make("output"); o2.label_name = "O2"; o2.position = Vector2(300, 300)
+	main.add_child(o2)
+	main._wires.preview = {"comp": o2, "pin": "in"}
+	main._end_wire(Vector2(300, 100))   # release on the wire
+	check(_junctions(main).size() == 1, "one junction inserted into the wire")
+	check(_junctions(main)[0].position == Vector2(300, 100), "at the release point")
+	check(main._wires.connections.size() == 3, "original wire split in two, plus the new branch (got %d)" % main._wires.connections.size())
+	t.s.value = true
+	main._wires.update_instant()
+	check(t.o.value and o2.value, "both outputs follow the source")
+	main.free()
+
+func test_attach_on_a_junction_wire_is_snapped_to_grid() -> void:
+	var t := _wire_scene()
+	var main: Node2D = t.main
+	var o2 := Lib.make("output"); o2.label_name = "O2"; o2.position = Vector2(300, 300)
+	main.add_child(o2)
+	main._wires.preview = {"comp": o2, "pin": "in"}
+	main._end_wire(Vector2(307, 103))
+	check(_junctions(main)[0].position == Vector2(300, 100), "junction snapped onto the wire's grid line")
+	main.free()
+
+func test_start_wire_from_middle_of_a_wire() -> void:
+	var t := _wire_scene()
+	var main: Node2D = t.main
+	check(main._start_free_wire(Vector2(300, 100)), "can start on a wire")
+	check(_junctions(main).size() == 1 and main._wires.connections.size() == 2, "wire split by a junction")
+	main._end_wire(Vector2(300, 300))   # drag down to empty space
+	check(_junctions(main).size() == 2 and main._wires.connections.size() == 3, "branch added")
+	t.s.value = true
+	main._wires.update_instant()
+	check(t.o.value == true, "original connection still works")
+	main.free()
+
+func test_cancelled_start_on_wire_restores_the_wire() -> void:
+	var t := _wire_scene()
+	var main: Node2D = t.main
+	var before: Dictionary = main._wires.connections[0]
+	main._start_free_wire(Vector2(300, 100))
+	main._end_wire(Vector2(302, 101))   # released where it started
+	check(_junctions(main).is_empty(), "no junction left behind")
+	check(main._wires.connections.size() == 1 and main._wires.connections[0] == before, "the original wire is back")
+	main.free()
+
+func test_wire_mode_toggle() -> void:
+	var main := _spawn_main()
+	check(not main._wire_mode, "off by default")
+	main._set_wire_mode(true)
+	check(main._wire_mode and main._wire_btn.button_pressed, "on, and the button shows it")
+	main._set_wire_mode(false)
+	check(not main._wire_mode and not main._wire_btn.button_pressed, "off again")
+	main.free()
+
+func test_split_wires_survive_undo_and_redo() -> void:
+	var t := _wire_scene()
+	var main: Node2D = t.main
+	main._commit()
+	var o2 := Lib.make("output"); o2.label_name = "O2"; o2.position = Vector2(300, 300)
+	main.add_child(o2)
+	main._wires.preview = {"comp": o2, "pin": "in"}
+	main._end_wire(Vector2(300, 100))
+	var before: Array = main._wires.connections.map(func(c): return [c.get("mx"), main._wires._wire_points(c).size()])
+	main._undo()
+	check(main._wires.connections.size() == 1 and _junctions(main).is_empty(), "undo removes the junction and restores the single wire")
+	main._redo()
+	check(main._wires.connections.size() == 3 and _junctions(main).size() == 1, "redo brings the split back")
+	var after: Array = main._wires.connections.map(func(c): return [c.get("mx"), main._wires._wire_points(c).size()])
+	check(str(before) == str(after), "routing is preserved through undo/redo")
+	main.free()
+
+func test_stale_mx_is_ignored_after_moving_an_end() -> void:
+	var s := mk("source")
+	var o := mk("output")
+	s.position = Vector2(0, 0)
+	o.position = Vector2(400, 200)
+	wire(s, "out", o, "in")
+	var c: Dictionary = wires.connections[0]
+	c["mx"] = 220.0
+	var pts: PackedVector2Array = wires._wire_points(c)
+	check(pts[1].x == 220.0, "stored routing used while valid")
+	o.position = Vector2(100, 200)   # now the stored x lies outside the wire's span
+	pts = wires._wire_points(c)
+	check(pts[1].x != 220.0, "stored routing dropped once it no longer fits")
