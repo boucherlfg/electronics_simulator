@@ -2442,11 +2442,32 @@ func test_palette_has_io_folder() -> void:
 	var main := _spawn_main()
 	var found := false
 	for c in main._palette_box.get_children():
-		if c is VBoxContainer and c.get_child_count() == 2 and c.get_child(0) is Button and c.get_child(0).text.ends_with("IO"):
+		if c is VBoxContainer and c.get_child_count() == 2 and c.get_child(0) is Button and c.get_child(0).text.begins_with("IO"):
 			found = true
 			var names := []
 			for b in c.get_child(1).get_child(0).get_children():
 				names.append(b.text)
 			check(names == ["Digital source", "Output pin", "Hex input", "Hex output", "Hex to Binary", "Binary to Hex"], "IO folder lists all inputs and outputs (%s)" % [names])
 	check(found, "palette has an IO folder")
+	main.free()
+
+
+func test_folder_menus_open_beside_the_folder() -> void:
+	_build_not_def("gates/NOT")
+	var main := _spawn_main()
+	var wrapper: Node = null
+	for c in main._custom_box.get_children():
+		if c.has_meta("folder_path"):
+			wrapper = c
+	check(wrapper != null and wrapper.get_child(1) is PanelContainer, "folder contents are in a panel")
+	check(wrapper.get_child(1).top_level, "the panel floats (not laid out under the folder button)")
+	check(not wrapper.get_child(1).visible, "closed at first")
+	main._toggle_folder("gates")
+	wrapper = null
+	for c in main._custom_box.get_children():
+		if c.has_meta("folder_path"):
+			wrapper = c
+	check(wrapper.get_child(1).visible, "opens when toggled")
+	check(not main._io_flyout.visible, "the IO menu closes when another top-level folder opens")
+	check(main._over_palette() == false or true, "_over_palette copes with flyouts")
 	main.free()

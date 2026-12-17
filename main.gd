@@ -31,6 +31,8 @@ var _box_screen := Vector2.ZERO
 var _overlay: Node2D
 var _wire_mode := false          # plain drags draw wires instead of selecting
 var _io_box: Control
+var _io_flyout: Control
+var _flyouts: Array = []   # [{panel, header}] of every folder menu
 var _wire_btn: Button
 var _split_backup: Dictionary = {}   # when a wire was started from the middle of another wire
 var _wire_origin_junction: Node2D = null   # junction created by Shift+press for the wire being drawn
@@ -240,6 +242,7 @@ func _process(_delta: float) -> void:
 		_poll_acc = 0.0
 		_poll_browser_log()
 	_refresh_console()
+	_place_flyouts()
 	_wires.hint = _wire_hint() if not _wires.preview.is_empty() else {}
 	if _undo_btn != null:
 		_undo_btn.disabled = _hist_i <= 0
@@ -266,10 +269,8 @@ func _build_io_folder() -> void:
 	header.tooltip_text = "Inputs and outputs. Click to open or close"
 	_style_button(header)
 	wrapper.add_child(header)
-	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 16)
 	var inner := VBoxContainer.new()
-	margin.add_child(inner)
+	var margin := _make_flyout(header, inner, true)
 	wrapper.add_child(margin)
 	_add_palette_button("Digital source", "source", "A 1-bit input: click it to switch 0/1. Drag out onto the grid to place it", inner)
 	_add_palette_button("Output pin", "output", "A 1-bit output lamp. Drag out onto the grid to place it", inner)
@@ -277,14 +278,15 @@ func _build_io_folder() -> void:
 	_add_palette_button("Hex output", "hexoutput", "A hex output: shows the digit 0 to F on a hex wire. Drag out onto the grid to place it", inner)
 	_add_palette_button("Hex to Binary", "hex2bin", "1 hex input (4 bits on one wire) -> 4 one-bit outputs (b0 = least significant). Drag out onto the grid to place it", inner)
 	_add_palette_button("Binary to Hex", "bin2hex", "4 one-bit inputs (b0 = least significant) -> 1 hex output (4 bits on one wire). Drag out onto the grid to place it", inner)
-	var sync := func():
-		header.text = ("[-] " if margin.visible else "[+] ") + "IO"
+	header.text = "IO  >"
 	header.pressed.connect(func():
 		margin.visible = not margin.visible
-		sync.call())
-	sync.call()
+		if margin.visible and not _open_folders.is_empty():
+			_open_folders = {}   # one menu at a time on the same level
+			_rebuild_custom_palette())
 	_palette_box.add_child(wrapper)
 	_io_box = wrapper
+	_io_flyout = margin
 
 ## Rebuilds the saved components in the palette: folders (from "/" in names) and items.
 func _rebuild_custom_palette() -> void:
@@ -292,6 +294,8 @@ func _rebuild_custom_palette() -> void:
 		_custom_box.remove_child(c)
 		c.queue_free()
 	_fill_palette(_custom_box, Lib.tree(Lib.defs.keys()))
+	if _io_flyout != null and _open_folders.keys().any(func(p): return not "/" in p):
+		_io_flyout.visible = false   # two menus can't share the same spot: the folder that was just opened wins
 
 func _fill_palette(parent: Control, entries: Array) -> void:
 	for e in entries:
@@ -302,19 +306,15 @@ func _fill_palette(parent: Control, entries: Array) -> void:
 		var wrapper := VBoxContainer.new()
 		wrapper.set_meta("folder_path", e.path)
 		var header := Button.new()
-		header.text = ("[-] " if open else "[+] ") + e.label
+		header.text = e.label + "  >"
 		header.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		header.tooltip_text = "Click to open or close; drag up or down to reorder; right-click to rename"
 		_style_button(header)
 		header.button_down.connect(_palette_press.bind("folder:" + e.path, wrapper))
 		header.gui_input.connect(_palette_right_click.bind(e.path, true, wrapper))
 		wrapper.add_child(header)
-		var margin := MarginContainer.new()
-		margin.add_theme_constant_override("margin_left", 16)
-		margin.visible = open
 		var inner := VBoxContainer.new()
-		margin.add_child(inner)
-		wrapper.add_child(margin)
+		wrapper.add_child(_make_flyout(header, inner, open))
 		_fill_palette(inner, e.children)
 		parent.add_child(wrapper)
 
@@ -421,7 +421,18 @@ func _toggle_folder(path: String) -> void:
 	if _open_folders.has(path):
 		_open_folders.erase(path)
 	else:
+		# one menu at a time per level: close the folders next to this one (and what is inside them)
+		var parent_path := path.get_base_dir() if "/" in path else ""
+		for other in _open_folders.keys():
+			var other_parent: String = other.get_base_dir() if "/" in other else ""
+			if other != path and other_parent == parent_path:
+				_open_folders.erase(other)
+				for sub in _open_folders.keys():
+					if sub.begins_with(other + "/"):
+						_open_folders.erase(sub)
 		_open_folders[path] = true
+		if parent_path == "" and _io_flyout != null:
+			_io_flyout.visible = false
 	_rebuild_custom_palette()
 
 ## A palette button was pressed. What happens depends on where the mouse goes next:
@@ -702,7 +713,30 @@ func _begin_drag(s: Node2D, offset: Vector2, is_new: bool) -> void:
 	_press_screen = get_viewport().get_mouse_position()
 
 func _over_palette() -> bool:
-	return _palette.get_global_rect().grow(8).has_point(get_viewport().get_mouse_position())
+	var mouse := get_viewport().get_mouse_position()
+	if _palette.get_global_rect().grow(8).has_point(mouse):
+		return true
+	for f in _flyouts:
+		if is_instance_valid(f.panel) and f.panel.is_visible_in_tree() and f.panel.get_global_rect().grow(8).has_point(mouse):
+			return true
+	return false
+
+## A folder's contents: a panel that opens at the right of the folder button, not under it.
+func _make_flyout(header: Button, content: Control, open: bool) -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.top_level = true
+	panel.z_index = 20
+	panel.visible = open
+	panel.add_child(content)
+	_flyouts = _flyouts.filter(func(f): return is_instance_valid(f.panel) and is_instance_valid(f.header))
+	_flyouts.append({"panel": panel, "header": header})
+	return panel
+
+func _place_flyouts() -> void:
+	for f in _flyouts:
+		if is_instance_valid(f.panel) and is_instance_valid(f.header) and f.panel.visible and f.panel.is_inside_tree():
+			f.panel.size = f.panel.get_combined_minimum_size()
+			f.panel.global_position = f.header.global_position + Vector2(f.header.size.x + 4.0, 0.0)
 
 # ---------- undo / redo ----------
 
