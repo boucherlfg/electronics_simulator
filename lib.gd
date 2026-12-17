@@ -223,6 +223,24 @@ static func clip_to_text(clip: Dictionary) -> String:
 		out_defs[n] = defs[n]
 	return JSON.stringify({"app": CLIP_APP, "version": 1, "items": items, "wires": clip.wires, "defs": out_defs}, "", false)
 
+const PACK_PREFIX := "esim1:"
+
+## Compact form for the clipboard: the JSON text deflated, then base64. Much smaller than the JSON.
+static func pack(json_text: String) -> String:
+	var raw := json_text.to_utf8_buffer()
+	return PACK_PREFIX + Marshalls.raw_to_base64(raw.compress(FileAccess.COMPRESSION_DEFLATE))
+
+## The JSON text inside a packed string; text that is not packed is returned unchanged.
+static func unpack(text: String) -> String:
+	var t := text.strip_edges()
+	if not t.begins_with(PACK_PREFIX):
+		return text
+	var packed := Marshalls.base64_to_raw(t.substr(PACK_PREFIX.length()))
+	if packed.is_empty() or t.length() > CLIP_MAX_CHARS:
+		return ""
+	var raw := packed.decompress_dynamic(CLIP_MAX_CHARS, FileAccess.COMPRESSION_DEFLATE)   # capped: no zip bombs
+	return raw.get_string_from_utf8()
+
 static func _is_num(v) -> bool:
 	return v is float or v is int
 
@@ -247,7 +265,7 @@ static func _valid_def(d) -> bool:
 ## not a circuit of ours. Nothing is added to the library here (see merge_defs).
 static func clip_from_text(text: String) -> Dictionary:
 	var fail := func(msg: String): return {"err": msg, "clip": {}, "defs": {}}
-	var t := text.strip_edges()
+	var t := unpack(text).strip_edges()
 	if t.length() > CLIP_MAX_CHARS or not t.begins_with("{"):
 		return fail.call("not a circuit")
 	var d = JSON.parse_string(t)

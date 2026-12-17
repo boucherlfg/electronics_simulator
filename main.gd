@@ -705,7 +705,7 @@ func _copy_selection() -> void:
 	if _sel.is_empty():
 		return
 	_clipboard = _selection_clip()
-	DisplayServer.clipboard_set(Lib.clip_to_text(_clipboard))   # so it can be pasted as text elsewhere
+	DisplayServer.clipboard_set(Lib.pack(Lib.clip_to_text(_clipboard)))   # so it can be pasted as text elsewhere
 	_paste_at = Vector2.INF
 	_toast("Copied %d part%s" % [_clipboard.items.size(), "" if _clipboard.items.size() == 1 else "s"], Color(0.5, 0.9, 0.6))
 
