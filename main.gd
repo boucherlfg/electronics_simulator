@@ -6,6 +6,8 @@ const CLICK_SLOP := 4.0   # screen px of movement still counted as a click
 
 var _palette: Control
 var _palette_box: VBoxContainer
+var _custom_box: VBoxContainer       # saved components (folders and items)
+var _open_folders := {}              # folder path -> true while expanded
 var _pal_type := ""          # palette button currently held down
 var _pal_row: Control = null   # its row, for saved components
 var _pal_reordered := false
@@ -63,6 +65,8 @@ func _build_palette() -> void:
 	_add_palette_button("Digital source (drag me)", "source")
 	_add_palette_button("Output pin (drag me)", "output")
 	_add_palette_button("NAND gate (drag me)", "nand")
+	_custom_box = VBoxContainer.new()
+	_palette_box.add_child(_custom_box)
 	_rebuild_custom_palette()
 
 func _style_button(b: Button) -> void:
@@ -215,34 +219,65 @@ func _add_palette_button(text: String, type: String) -> void:
 	b.button_down.connect(_palette_press.bind(type, null))
 	_palette_box.add_child(b)
 
-## Rebuilds the rows of saved components (after adding, removing or reordering).
+## Rebuilds the saved components in the palette: folders (from "/" in names) and items.
 func _rebuild_custom_palette() -> void:
-	while _palette_box.get_child_count() > BUILTIN_COUNT:
-		var old := _palette_box.get_child(_palette_box.get_child_count() - 1)
-		_palette_box.remove_child(old)
-		old.queue_free()
-	var names := Lib.defs.keys()
-	for idx in names.size():
-		var def_name: String = names[idx]
-		var row := HBoxContainer.new()
-		row.set_meta("def_name", def_name)
-		var b := Button.new()
-		b.text = "%s (drag me)" % def_name
-		b.tooltip_text = "Drag out to place it; drag up or down inside the list to reorder"
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_style_button(b)
-		b.button_down.connect(_palette_press.bind("custom:" + def_name, row))
-		row.add_child(b)
-		row.add_child(_small_button("x", "Remove from the component list", false, func():
-			var err := Lib.remove_def(def_name)
-			if err != "":
-				_toast(err)
-			else:
-				_rebuild_custom_palette()))
-		_palette_box.add_child(row)
+	for c in _custom_box.get_children():
+		_custom_box.remove_child(c)
+		c.queue_free()
+	_fill_palette(_custom_box, Lib.tree(Lib.defs.keys()))
+
+func _fill_palette(parent: Control, entries: Array) -> void:
+	for e in entries:
+		if e.type == "item":
+			parent.add_child(_item_row(e.name, e.label))
+			continue
+		var open: bool = _open_folders.has(e.path)
+		var wrapper := VBoxContainer.new()
+		wrapper.set_meta("folder_path", e.path)
+		var header := Button.new()
+		header.text = ("[-] " if open else "[+] ") + e.label
+		header.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		header.tooltip_text = "Click to open or close; drag up or down to reorder"
+		_style_button(header)
+		header.button_down.connect(_palette_press.bind("folder:" + e.path, wrapper))
+		wrapper.add_child(header)
+		var margin := MarginContainer.new()
+		margin.add_theme_constant_override("margin_left", 16)
+		margin.visible = open
+		var inner := VBoxContainer.new()
+		margin.add_child(inner)
+		wrapper.add_child(margin)
+		_fill_palette(inner, e.children)
+		parent.add_child(wrapper)
+
+func _item_row(def_name: String, label: String) -> Control:
+	var row := HBoxContainer.new()
+	row.set_meta("def_name", def_name)
+	var b := Button.new()
+	b.text = "%s (drag me)" % label
+	b.tooltip_text = "%s\nDrag out to place it; drag up or down inside the list to reorder" % def_name
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_button(b)
+	b.button_down.connect(_palette_press.bind("custom:" + def_name, row))
+	row.add_child(b)
+	row.add_child(_small_button("x", "Remove from the component list", false, func():
+		var err := Lib.remove_def(def_name)
+		if err != "":
+			_toast(err)
+		else:
+			_rebuild_custom_palette()))
+	return row
+
+func _toggle_folder(path: String) -> void:
+	if _open_folders.has(path):
+		_open_folders.erase(path)
+	else:
+		_open_folders[path] = true
+	_rebuild_custom_palette()
 
 ## A palette button was pressed. What happens depends on where the mouse goes next:
-## out of the palette -> place the part; up/down inside the palette -> reorder (saved parts only).
+## out of the palette -> place the part; up/down inside the palette -> reorder among its siblings;
+## released without reordering -> a folder opens or closes.
 func _palette_press(type: String, row: Control) -> void:
 	_pal_type = type
 	_pal_row = row
@@ -251,6 +286,8 @@ func _palette_press(type: String, row: Control) -> void:
 func _palette_motion() -> void:
 	var m := get_viewport().get_mouse_position()
 	if not _over_palette():
+		if _pal_type.begins_with("folder:"):
+			return   # folders cannot be placed
 		var t := _pal_type
 		_pal_type = ""
 		if _pal_reordered:
@@ -260,9 +297,20 @@ func _palette_motion() -> void:
 	elif _pal_row != null:
 		_reorder_pressed_row(m.y)
 
-## Moves the pressed row to where the mouse is (by row centres).
+func _palette_release() -> void:
+	var was_reordered := _pal_reordered
+	var type := _pal_type
+	if was_reordered:
+		_commit_palette_order()
+	_pal_type = ""
+	_pal_row = null
+	if type.begins_with("folder:") and not was_reordered:
+		_toggle_folder(type.substr(7))
+
+## Moves the pressed row to where the mouse is, among its siblings (same folder).
 func _reorder_pressed_row(mouse_y: float) -> void:
-	var rows: Array = _palette_box.get_children().slice(BUILTIN_COUNT)
+	var parent := _pal_row.get_parent()
+	var rows := parent.get_children()
 	var idx := rows.find(_pal_row)
 	if idx < 0:
 		return
@@ -271,15 +319,22 @@ func _reorder_pressed_row(mouse_y: float) -> void:
 		if r != _pal_row and r.get_global_rect().get_center().y < mouse_y:
 			target += 1
 	if target != idx:
-		_palette_box.move_child(_pal_row, BUILTIN_COUNT + target)
+		parent.move_child(_pal_row, target)
 		_pal_reordered = true
+
+## Names in the order shown in the palette (folders flattened in place).
+func _palette_names(box: Control) -> Array:
+	var names := []
+	for ch in box.get_children():
+		if ch.has_meta("def_name"):
+			names.append(ch.get_meta("def_name"))
+		elif ch.has_meta("folder_path"):
+			names.append_array(_palette_names(ch.get_child(1).get_child(0)))
+	return names
 
 ## Writes the order shown in the palette back to the saved list.
 func _commit_palette_order() -> void:
-	var names := []
-	for r in _palette_box.get_children().slice(BUILTIN_COUNT):
-		names.append(r.get_meta("def_name"))
-	Lib.set_order(names)
+	Lib.set_order(_palette_names(_custom_box))
 	_pal_reordered = false
 
 func _small_button(text: String, tip: String, disabled: bool, on_press: Callable) -> Button:
@@ -292,11 +347,16 @@ func _small_button(text: String, tip: String, disabled: bool, on_press: Callable
 	x.pressed.connect(on_press)
 	return x
 
-func _toast(text: String) -> void:
+var _toast_label: Label = null
+
+func _toast(text: String, color := Color(1, 0.5, 0.5)) -> void:
+	if _toast_label != null and is_instance_valid(_toast_label):
+		_toast_label.queue_free()
 	var l := Label.new()
+	_toast_label = l
 	l.text = text
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.add_theme_color_override("font_color", Color(1, 0.5, 0.5))
+	l.add_theme_color_override("font_color", color)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	$UI.add_child(l)
 	l.anchor_left = 0.0
@@ -702,10 +762,7 @@ func _input(event: InputEvent) -> void:
 		if event is InputEventMouseMotion:
 			_palette_motion()
 		elif event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			if _pal_reordered:
-				_commit_palette_order()
-			_pal_type = ""
-			_pal_row = null
+			_palette_release()
 	if not _wires.preview.is_empty():
 		if event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			_end_wire(get_global_mouse_position())
@@ -799,13 +856,19 @@ func _build_save_dialog() -> void:
 	var col := VBoxContainer.new()
 	panel.add_child(col)
 	var title := Label.new()
-	title.text = "Save the current circuit as a component.\nSources become inputs, output pins become outputs."
+	title.text = "Save the current circuit as a component.\nSources become inputs, output pins become outputs.\nUse / in the name to put it in a folder. An existing name is replaced."
 	col.add_child(title)
 	var name_edit := LineEdit.new()
 	name_edit.name = "NameEdit"
-	name_edit.placeholder_text = "Component name"
+	name_edit.placeholder_text = "Name (use / for folders, e.g. gates/and)"
 	name_edit.custom_minimum_size = Vector2(260, 0)
 	col.add_child(name_edit)
+	var hint := Label.new()
+	hint.add_theme_color_override("font_color", Color(1.0, 0.75, 0.3))
+	col.add_child(hint)
+	name_edit.text_changed.connect(func(t):
+		var n := Lib.normalize_name(t)
+		hint.text = "This replaces the existing '%s'." % n if Lib.defs.has(n) else "")
 	var msg := Label.new()
 	msg.add_theme_color_override("font_color", Color(1, 0.4, 0.4))
 	col.add_child(msg)
@@ -820,20 +883,36 @@ func _build_save_dialog() -> void:
 	_style_button(cancel)
 	row.add_child(cancel)
 	var do_save := func():
-		var def_name := name_edit.text.strip_edges()
-		var comps := _components()
-		var err := Lib.validate(comps, def_name)
+		var err := _save_component(name_edit.text)
 		if err != "":
 			msg.text = err
 			return
-		Lib.defs[def_name] = Lib.serialize(comps, _wires.connections)
-		Lib.save_defs()
-		_rebuild_custom_palette()
 		name_edit.text = ""
 		msg.text = ""
+		hint.text = ""
 		center.visible = false
 	ok.pressed.connect(do_save)
 	name_edit.text_submitted.connect(func(_t): do_save.call())
 	cancel.pressed.connect(func():
 		msg.text = ""
 		center.visible = false)
+
+## Saves the grid as a component (replacing one with the same name). "/" in the name makes
+## folders. Returns "" on success, or a message saying why it could not be saved.
+func _save_component(raw_name: String) -> String:
+	var def_name := Lib.normalize_name(raw_name)
+	var comps := _components()
+	var err := Lib.validate(comps, def_name)
+	if err != "":
+		return err
+	var existed := Lib.defs.has(def_name)
+	Lib.defs[def_name] = Lib.serialize(comps, _wires.connections)
+	Lib.save_defs()
+	var parts := def_name.split("/")
+	var path := ""
+	for i in parts.size() - 1:   # open the folders it is in, so it is visible
+		path = parts[i] if path == "" else path + "/" + parts[i]
+		_open_folders[path] = true
+	_rebuild_custom_palette()
+	_toast(("Replaced '%s'" if existed else "Saved '%s'") % def_name, Color(0.5, 0.9, 0.6))
+	return ""

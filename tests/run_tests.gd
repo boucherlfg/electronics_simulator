@@ -280,8 +280,8 @@ func test_validate_errors() -> void:
 	check(Lib.validate([s, o], "X") == "", "valid circuit accepted")
 	var s2 := mk("source", "A")
 	check(Lib.validate([s, s2, o], "X") != "", "duplicate source names rejected")
-	Lib.defs["X"] = {}
-	check(Lib.validate([s, o], "X") != "", "duplicate component name rejected")
+	Lib.defs["X"] = {"parts": [], "wires": []}
+	check(Lib.validate([s, o], "X") == "", "an existing name is accepted: saving replaces it")
 
 func test_custom_component_behaves_like_circuit() -> void:
 	_build_not_def()
@@ -406,13 +406,13 @@ func _spawn_main() -> Node2D:
 func test_main_scene_loads() -> void:
 	var main := _spawn_main()
 	check(main._wires != null, "main created the wires node")
-	check(main._palette_box.get_child_count() == 3, "palette lists the 3 built-in parts")
+	check(main._palette_box.get_child_count() == 4 and main._custom_box.get_child_count() == 0, "palette has the 3 built-in parts and no saved ones")
 	main.free()
 
 func test_main_palette_lists_saved_components() -> void:
 	_build_not_def("NOT")
 	var main := _spawn_main()
-	check(main._palette_box.get_child_count() == 4, "saved component appears in the palette")
+	check(main._custom_box.get_child_count() == 1, "saved component appears in the palette")
 	main.free()
 
 func test_main_decompose() -> void:
@@ -677,16 +677,16 @@ func test_main_palette_drag_reorder() -> void:
 	for n in ["A", "B", "C"]:
 		Lib.defs[n] = {"parts": [], "wires": []}
 	var main := _spawn_main()
-	var rows: Array = main._palette_box.get_children().slice(3)
+	var rows: Array = main._custom_box.get_children()
 	check(rows.size() == 3, "three saved rows")
 	# simulate dragging row C to the top and releasing
 	main._palette_press("custom:C", rows[2])
-	main._palette_box.move_child(rows[2], 3)
+	main._custom_box.move_child(rows[2], 0)
 	main._pal_reordered = true
 	main._commit_palette_order()
 	check(_def_names() == ["C", "A", "B"], "dragging C to the top is saved: %s" % [_def_names()])
 	main._rebuild_custom_palette()
-	rows = main._palette_box.get_children().slice(3)
+	rows = main._custom_box.get_children()
 	check(rows[0].get_meta("def_name") == "C", "palette rebuilt in the new order")
 	check(rows[0].get_child_count() == 2, "row is just the part button and the remove button")
 	main.free()
@@ -694,7 +694,7 @@ func test_main_palette_drag_reorder() -> void:
 func test_press_without_leaving_places_nothing() -> void:
 	Lib.defs["A"] = {"parts": [], "wires": []}
 	var main := _spawn_main()
-	main._palette_press("custom:A", main._palette_box.get_child(3))
+	main._palette_press("custom:A", main._custom_box.get_child(0))
 	check(main._components().is_empty(), "pressing a palette button alone does not place a part")
 	main.free()
 
@@ -1499,4 +1499,165 @@ func test_undo_restores_net_wires() -> void:
 	t.s.value = true
 	main._wires.update_instant()
 	check(main._wires.connections.size() == 1 and t.o.value == true, "redo restores a working wire")
+	main.free()
+
+# ---------- overwrite, folders ----------
+
+func _simple_circuit(main: Node2D, label_in := "A", label_out := "Y") -> void:
+	for c in main._components():
+		main.remove_child(c)
+		c.free()
+	main._wires.connections = []
+	var a := Lib.make("source"); a.label_name = label_in; a.position = Vector2(0, 0)
+	var y := Lib.make("output"); y.label_name = label_out; y.position = Vector2(200, 0)
+	main.add_child(a)
+	main.add_child(y)
+	main._wires.connect_pins({"comp": a, "pin": "out"}, {"comp": y, "pin": "in"})
+
+func test_normalize_name() -> void:
+	check(Lib.normalize_name("  a / b//c  ") == "a/b/c", "spaces and empty parts removed")
+	check(Lib.normalize_name("/x/") == "x", "leading/trailing slashes dropped")
+	check(Lib.normalize_name("plain") == "plain", "plain names unchanged")
+	check(Lib.normalize_name(" / ") == "", "only slashes -> empty")
+
+func test_save_overwrites_an_existing_name() -> void:
+	var main := _spawn_main()
+	_simple_circuit(main, "A", "Y")
+	check(main._save_component("Thing") == "", "first save")
+	Lib.defs["Other"] = {"parts": [], "wires": []}
+	_simple_circuit(main, "In2", "Out2")
+	check(main._save_component("Thing") == "", "saving under the same name is allowed")
+	var def: Dictionary = Lib.defs["Thing"]
+	var names: Array = def.parts.map(func(p): return p.name)
+	check(names.has("In2") and names.has("Out2") and not names.has("A"), "the definition was replaced")
+	check(Lib.defs.keys() == ["Thing", "Other"], "and it kept its place in the list: %s" % [Lib.defs.keys()])
+	var u := Lib.make("custom:Thing")
+	check(u.pins().has("i_In2") and u.pins().has("o_Out2"), "new placements use the new definition")
+	u.free()
+	main.free()
+
+func test_save_with_slash_makes_folders() -> void:
+	var main := _spawn_main()
+	_simple_circuit(main)
+	check(main._save_component("gates/basic/buf") == "", "saved")
+	check(Lib.defs.has("gates/basic/buf"), "stored under its full path")
+	check(main._open_folders.has("gates") and main._open_folders.has("gates/basic"), "its folders are opened so it is visible")
+	var top: Control = main._custom_box.get_child(0)
+	check(top.has_meta("folder_path") and top.get_meta("folder_path") == "gates", "top-level folder shown")
+	check(main._palette_names(main._custom_box) == ["gates/basic/buf"], "item reachable through nested folders")
+	main.free()
+
+func test_folder_tree() -> void:
+	var t := Lib.tree(["a/b/c", "a/d", "e", "a/b/f", "a/b/g/h"])
+	check(t.size() == 2 and t[0].type == "folder" and t[0].path == "a" and t[1].type == "item" and t[1].name == "e", "top level: folder a, item e")
+	var a: Dictionary = t[0]
+	check(a.children.size() == 2 and a.children[0].type == "folder" and a.children[0].path == "a/b" and a.children[1].name == "a/d", "a holds folder b and item d")
+	var b: Dictionary = a.children[0]
+	var kinds: Array = b.children.map(func(x): return x.type + ":" + (x.name if x.type == "item" else x.path))
+	check(kinds == ["item:a/b/c", "item:a/b/f", "folder:a/b/g"], "b: its items and the nested folder: %s" % [kinds])
+	check(b.children[2].children[0].label == "h", "folders nest to any depth")
+	check(Lib.tree([]).is_empty(), "no names -> empty tree")
+
+func test_folder_with_same_name_as_item() -> void:
+	var t := Lib.tree(["a", "a/b"])
+	check(t.size() == 2 and t[0].type == "item" and t[1].type == "folder", "an item and a folder may share a name")
+
+func test_click_folder_opens_and_closes_it() -> void:
+	Lib.defs["f/one"] = {"parts": [], "wires": []}
+	Lib.defs["f/two"] = {"parts": [], "wires": []}
+	var main := _spawn_main()
+	var wrapper: Control = main._custom_box.get_child(0)
+	check(not wrapper.get_child(1).visible, "folders start closed")
+	main._palette_press("folder:f", wrapper)
+	main._palette_release()   # a click: pressed and released without reordering
+	wrapper = main._custom_box.get_child(0)
+	check(wrapper.get_child(1).visible, "a click opens the folder")
+	check(wrapper.get_child(1).get_child(0).get_child_count() == 2, "it lists both circuits")
+	main._palette_press("folder:f", wrapper)
+	main._palette_release()
+	check(not main._custom_box.get_child(0).get_child(1).visible, "another click closes it")
+	main.free()
+
+func test_nested_folders_open_independently() -> void:
+	Lib.defs["a/b/c"] = {"parts": [], "wires": []}
+	var main := _spawn_main()
+	main._toggle_folder("a")
+	var a: Control = main._custom_box.get_child(0)
+	var inner_b: Control = a.get_child(1).get_child(0).get_child(0)
+	check(a.get_child(1).visible and inner_b.get_meta("folder_path") == "a/b" and not inner_b.get_child(1).visible, "a is open, a/b still closed")
+	main._toggle_folder("a/b")
+	inner_b = main._custom_box.get_child(0).get_child(1).get_child(0).get_child(0)
+	check(inner_b.get_child(1).visible, "a/b opens too")
+	main._toggle_folder("a")
+	check(not main._custom_box.get_child(0).get_child(1).visible, "closing a hides everything inside it")
+	main.free()
+
+func test_reorder_inside_a_folder_is_saved_in_place() -> void:
+	for n in ["x", "f/one", "f/two", "y"]:
+		Lib.defs[n] = {"parts": [], "wires": []}
+	var main := _spawn_main()
+	main._toggle_folder("f")
+	var wrapper: Control = main._custom_box.get_child(1)
+	var inner: Control = wrapper.get_child(1).get_child(0)
+	inner.move_child(inner.get_child(1), 0)   # f/two before f/one
+	main._commit_palette_order()
+	check(Lib.defs.keys() == ["x", "f/two", "f/one", "y"], "order saved with the folder in place: %s" % [Lib.defs.keys()])
+	main._custom_box.move_child(main._custom_box.get_child(1), 0)   # move the whole folder above x
+	main._commit_palette_order()
+	check(Lib.defs.keys() == ["f/two", "f/one", "x", "y"], "moving a folder moves its circuits: %s" % [Lib.defs.keys()])
+	main.free()
+
+func test_place_a_circuit_from_a_folder() -> void:
+	var main := _spawn_main()
+	_simple_circuit(main)
+	main._save_component("lib/buf")
+	main._clear_grid()
+	main._on_palette_down("custom:lib/buf")
+	var comps: Array = main._components()
+	check(comps.size() == 1 and comps[0].type_id == "custom:lib/buf", "a circuit from a folder can be placed")
+	check(comps[0].label_name.begins_with("U"), "with a default name")
+	main._dragged = null
+	main.free()
+
+func test_folders_survive_save_and_load() -> void:
+	var main := _spawn_main()
+	_simple_circuit(main)
+	main._save_component("a/b/c")
+	main._save_component("top")
+	main.free()
+	Lib.defs = {}
+	Lib.load_defs()
+	check(Lib.defs.keys() == ["a/b/c", "top"], "paths and order persist: %s" % [Lib.defs.keys()])
+
+func test_cannot_save_a_circuit_inside_itself() -> void:
+	var main := _spawn_main()
+	_simple_circuit(main)
+	check(main._save_component("loop") == "", "saved once")
+	var u := Lib.make("custom:loop")
+	main.add_child(u)
+	var y := Lib.make("output"); y.label_name = "Z"; main.add_child(y)
+	check(main._save_component("loop") != "", "a grid containing 'loop' cannot be saved as 'loop'")
+	check(Lib.defs["loop"].parts.size() == 2, "the stored definition is untouched")
+	main.free()
+
+func test_cannot_save_a_circuit_inside_itself_indirectly() -> void:
+	var main := _spawn_main()
+	_simple_circuit(main)
+	main._save_component("inner")
+	var u := Lib.make("custom:inner")
+	main.add_child(u)
+	var y := Lib.make("output"); y.label_name = "Z"; main.add_child(y)
+	check(main._save_component("outer") == "", "outer contains inner")
+	main._clear_grid()
+	var o := Lib.make("custom:outer")
+	main.add_child(o)
+	var y2 := Lib.make("output"); y2.label_name = "Z"; main.add_child(y2)
+	check(main._save_component("inner") != "", "inner cannot contain outer, which contains inner")
+	main.free()
+
+func test_save_validation_errors_are_returned() -> void:
+	var main := _spawn_main()
+	check(main._save_component("x") != "", "empty grid cannot be saved (no output)")
+	_simple_circuit(main)
+	check(main._save_component("  /  ") != "", "a name of only slashes is refused")
 	main.free()

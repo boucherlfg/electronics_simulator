@@ -49,8 +49,12 @@ static func save_defs() -> void:
 static func validate(comps: Array, def_name: String) -> String:
 	if def_name.strip_edges() == "":
 		return "Give the component a name."
-	if defs.has(def_name):
-		return "A component named '%s' already exists." % def_name
+	# (an existing name is fine: saving replaces it)
+	for c in comps:
+		if c.type_id.begins_with("custom:"):
+			var inner: String = c.type_id.substr(7)
+			if inner == def_name or _uses(inner, def_name, {}):
+				return "'%s' can't contain itself (directly or through another component)." % def_name
 	var ins := {}
 	var outs := {}
 	for c in comps:
@@ -102,3 +106,46 @@ static func set_order(names: Array) -> void:
 			reordered[n] = defs[n]
 	defs = reordered
 	save_defs()
+
+## Does saved component `name` use `target` anywhere inside it (at any depth)?
+static func _uses(name: String, target: String, seen: Dictionary) -> bool:
+	if seen.has(name) or not defs.has(name):
+		return false
+	seen[name] = true
+	for p in defs[name].parts:
+		if p.type.begins_with("custom:"):
+			var inner: String = p.type.substr(7)
+			if inner == target or _uses(inner, target, seen):
+				return true
+	return false
+
+## "a / b//c " -> "a/b/c": folders are separated by "/", empty parts are dropped.
+static func normalize_name(raw: String) -> String:
+	var parts := PackedStringArray()
+	for p in raw.split("/"):
+		var t := p.strip_edges()
+		if t != "":
+			parts.append(t)
+	return "/".join(parts)
+
+## Folder tree for the palette, in the order the names are listed:
+## entries are {type:"item", name, label} or {type:"folder", path, label, children}.
+static func tree(names: Array) -> Array:
+	var root := []
+	for full in names:
+		var parts: PackedStringArray = String(full).split("/")
+		var level: Array = root
+		var path := ""
+		for i in parts.size() - 1:
+			path = parts[i] if path == "" else path + "/" + parts[i]
+			var folder = null
+			for e in level:
+				if e.type == "folder" and e.path == path:
+					folder = e
+					break
+			if folder == null:
+				folder = {"type": "folder", "path": path, "label": parts[i], "children": []}
+				level.append(folder)
+			level = folder.children
+		level.append({"type": "item", "name": full, "label": parts[parts.size() - 1]})
+	return root

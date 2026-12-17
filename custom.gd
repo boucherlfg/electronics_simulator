@@ -147,5 +147,5 @@ func _draw() -> void:
 		var anchor := "l" if inward.x > 0.5 else ("r" if inward.x < -0.5 else "c")
 		var at: Vector2 = Vector2(pin.pos.x + toward.x * 14.0, pin.pos.y)
 		draw_local_text(key.substr(2), at, 11, Color.WHITE, anchor)
-	draw_local_text(def_name, Vector2(0, half.y - 8.0), 10, Color(0.6, 0.7, 0.9))
+	draw_local_text(def_name.get_slice("/", def_name.count("/")), Vector2(0, half.y - 8.0), 10, Color(0.6, 0.7, 0.9))   # leaf name only
 	draw_name()
