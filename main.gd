@@ -6,6 +6,9 @@ const CLICK_SLOP := 4.0   # screen px of movement still counted as a click
 
 var _palette: Control
 var _palette_box: VBoxContainer
+var _pal_type := ""          # palette button currently held down
+var _pal_row: Control = null   # its row, for saved components
+var _pal_reordered := false
 var _save_dialog: Control
 var _wires: Node2D
 var _sim_refresh: Callable
@@ -164,7 +167,7 @@ func _add_palette_button(text: String, type: String) -> void:
 	var b := Button.new()
 	b.text = text
 	_style_button(b)
-	b.button_down.connect(_on_palette_down.bind(type))
+	b.button_down.connect(_palette_press.bind(type, null))
 	_palette_box.add_child(b)
 
 ## Rebuilds the rows of saved components (after adding, removing or reordering).
@@ -177,18 +180,14 @@ func _rebuild_custom_palette() -> void:
 	for idx in names.size():
 		var def_name: String = names[idx]
 		var row := HBoxContainer.new()
+		row.set_meta("def_name", def_name)
 		var b := Button.new()
 		b.text = "%s (drag me)" % def_name
+		b.tooltip_text = "Drag out to place it; drag up or down inside the list to reorder"
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_style_button(b)
-		b.button_down.connect(_on_palette_down.bind("custom:" + def_name))
+		b.button_down.connect(_palette_press.bind("custom:" + def_name, row))
 		row.add_child(b)
-		row.add_child(_small_button("^", "Move up", idx == 0, func():
-			if Lib.move_def(def_name, -1):
-				_rebuild_custom_palette()))
-		row.add_child(_small_button("v", "Move down", idx == names.size() - 1, func():
-			if Lib.move_def(def_name, 1):
-				_rebuild_custom_palette()))
 		row.add_child(_small_button("x", "Remove from the component list", false, func():
 			var err := Lib.remove_def(def_name)
 			if err != "":
@@ -196,6 +195,47 @@ func _rebuild_custom_palette() -> void:
 			else:
 				_rebuild_custom_palette()))
 		_palette_box.add_child(row)
+
+## A palette button was pressed. What happens depends on where the mouse goes next:
+## out of the palette -> place the part; up/down inside the palette -> reorder (saved parts only).
+func _palette_press(type: String, row: Control) -> void:
+	_pal_type = type
+	_pal_row = row
+	_pal_reordered = false
+
+func _palette_motion() -> void:
+	var m := get_viewport().get_mouse_position()
+	if not _over_palette():
+		var t := _pal_type
+		_pal_type = ""
+		if _pal_reordered:
+			_commit_palette_order()
+		_pal_row = null
+		_on_palette_down(t)
+	elif _pal_row != null:
+		_reorder_pressed_row(m.y)
+
+## Moves the pressed row to where the mouse is (by row centres).
+func _reorder_pressed_row(mouse_y: float) -> void:
+	var rows: Array = _palette_box.get_children().slice(BUILTIN_COUNT)
+	var idx := rows.find(_pal_row)
+	if idx < 0:
+		return
+	var target := 0
+	for r in rows:
+		if r != _pal_row and r.get_global_rect().get_center().y < mouse_y:
+			target += 1
+	if target != idx:
+		_palette_box.move_child(_pal_row, BUILTIN_COUNT + target)
+		_pal_reordered = true
+
+## Writes the order shown in the palette back to the saved list.
+func _commit_palette_order() -> void:
+	var names := []
+	for r in _palette_box.get_children().slice(BUILTIN_COUNT):
+		names.append(r.get_meta("def_name"))
+	Lib.set_order(names)
+	_pal_reordered = false
 
 func _small_button(text: String, tip: String, disabled: bool, on_press: Callable) -> Button:
 	var x := Button.new()
@@ -331,6 +371,14 @@ func _unhandled_input(event: InputEvent) -> void:
 
 # _input runs before the GUI, so drag motion/release work even over the palette.
 func _input(event: InputEvent) -> void:
+	if _pal_type != "":
+		if event is InputEventMouseMotion:
+			_palette_motion()
+		elif event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			if _pal_reordered:
+				_commit_palette_order()
+			_pal_type = ""
+			_pal_row = null
 	if not _wires.preview.is_empty():
 		if event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			var pin := _pin_at(get_global_mouse_position())

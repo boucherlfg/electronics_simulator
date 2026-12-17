@@ -88,18 +88,14 @@ static func remove_def(def_name: String) -> String:
 	save_defs()
 	return ""
 
-## Moves a saved component up (-1) or down (+1) in the list. Returns true if the order changed.
-static func move_def(def_name: String, direction: int) -> bool:
-	var names := defs.keys()
-	var i := names.find(def_name)
-	var j := i + direction
-	if i < 0 or j < 0 or j >= names.size():
-		return false
-	names[i] = names[j]
-	names[j] = def_name
+## Puts the saved components in the given order (names not listed keep their relative order, last).
+static func set_order(names: Array) -> void:
 	var reordered := {}
 	for n in names:
-		reordered[n] = defs[n]
+		if defs.has(n):
+			reordered[n] = defs[n]
+	for n in defs:
+		if not reordered.has(n):
+			reordered[n] = defs[n]
 	defs = reordered
 	save_defs()
-	return true

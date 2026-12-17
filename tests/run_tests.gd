@@ -648,35 +648,42 @@ func test_deep_circuit_takes_one_tick_but_decompose_restores_real_delays() -> vo
 func _def_names() -> Array:
 	return Lib.defs.keys()
 
-func test_move_def_reorders_and_persists() -> void:
+func test_set_order_reorders_and_persists() -> void:
 	for n in ["A", "B", "C"]:
 		Lib.defs[n] = {"parts": [], "wires": []}
-	check(Lib.move_def("C", -1), "move up succeeds")
-	check(_def_names() == ["A", "C", "B"], "order after moving C up: %s" % [_def_names()])
-	check(Lib.move_def("A", 1), "move down succeeds")
-	check(_def_names() == ["C", "A", "B"], "order after moving A down: %s" % [_def_names()])
+	Lib.set_order(["C", "A", "B"])
+	check(_def_names() == ["C", "A", "B"], "new order applied: %s" % [_def_names()])
 	Lib.defs = {}
 	Lib.load_defs()
 	check(_def_names() == ["C", "A", "B"], "order survives save/load: %s" % [_def_names()])
 
-func test_move_def_at_the_ends_is_a_noop() -> void:
-	for n in ["A", "B"]:
+func test_set_order_ignores_unknown_and_keeps_missing() -> void:
+	for n in ["A", "B", "C"]:
 		Lib.defs[n] = {"parts": [], "wires": []}
-	check(not Lib.move_def("A", -1), "first cannot go up")
-	check(not Lib.move_def("B", 1), "last cannot go down")
-	check(not Lib.move_def("Nope", 1), "unknown name ignored")
-	check(_def_names() == ["A", "B"], "order unchanged")
+	Lib.set_order(["B", "Nope"])
+	check(_def_names() == ["B", "A", "C"], "unknown ignored, unlisted kept after: %s" % [_def_names()])
 
-func test_main_palette_follows_order() -> void:
-	for n in ["A", "B"]:
+func test_main_palette_drag_reorder() -> void:
+	for n in ["A", "B", "C"]:
 		Lib.defs[n] = {"parts": [], "wires": []}
 	var main := _spawn_main()
 	var rows: Array = main._palette_box.get_children().slice(3)
-	check(rows.size() == 2, "two saved rows")
-	check(rows[0].get_child(0).text.begins_with("A") and rows[1].get_child(0).text.begins_with("B"), "initial order A, B")
-	check(rows[0].get_child(1).disabled and not rows[1].get_child(1).disabled, "up disabled on first only")
-	Lib.move_def("B", -1)
+	check(rows.size() == 3, "three saved rows")
+	# simulate dragging row C to the top and releasing
+	main._palette_press("custom:C", rows[2])
+	main._palette_box.move_child(rows[2], 3)
+	main._pal_reordered = true
+	main._commit_palette_order()
+	check(_def_names() == ["C", "A", "B"], "dragging C to the top is saved: %s" % [_def_names()])
 	main._rebuild_custom_palette()
 	rows = main._palette_box.get_children().slice(3)
-	check(rows.size() == 2 and rows[0].get_child(0).text.begins_with("B"), "palette shows B first after the move")
+	check(rows[0].get_meta("def_name") == "C", "palette rebuilt in the new order")
+	check(rows[0].get_child_count() == 2, "row is just the part button and the remove button")
+	main.free()
+
+func test_press_without_leaving_places_nothing() -> void:
+	Lib.defs["A"] = {"parts": [], "wires": []}
+	var main := _spawn_main()
+	main._palette_press("custom:A", main._palette_box.get_child(3))
+	check(main._components().is_empty(), "pressing a palette button alone does not place a part")
 	main.free()
