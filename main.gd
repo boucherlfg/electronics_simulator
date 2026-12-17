@@ -62,9 +62,9 @@ func _build_palette() -> void:
 	_palette = panel
 	_palette_box = VBoxContainer.new()
 	panel.add_child(_palette_box)
-	_add_palette_button("Digital source (drag me)", "source")
-	_add_palette_button("Output pin (drag me)", "output")
-	_add_palette_button("NAND gate (drag me)", "nand")
+	_add_palette_button("Digital source", "source")
+	_add_palette_button("Output pin", "output")
+	_add_palette_button("NAND gate", "nand")
 	_wire_btn = Button.new()
 	_wire_btn.text = "Wire (click to toggle)"
 	_wire_btn.toggle_mode = true
@@ -230,6 +230,7 @@ const BUILTIN_COUNT := 3
 func _add_palette_button(text: String, type: String) -> void:
 	var b := Button.new()
 	b.text = text
+	b.tooltip_text = "Drag out onto the grid to place it"
 	_style_button(b)
 	b.button_down.connect(_palette_press.bind(type, null))
 	_palette_box.add_child(b)
@@ -270,7 +271,7 @@ func _item_row(def_name: String, label: String) -> Control:
 	var row := HBoxContainer.new()
 	row.set_meta("def_name", def_name)
 	var b := Button.new()
-	b.text = "%s (drag me)" % label
+	b.text = label
 	b.tooltip_text = "%s\nDrag out to place it; drag up or down inside the list to reorder; right-click to rename" % def_name
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_button(b)
