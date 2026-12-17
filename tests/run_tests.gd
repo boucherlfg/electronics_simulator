@@ -642,3 +642,41 @@ func test_deep_circuit_takes_one_tick_but_decompose_restores_real_delays() -> vo
 		main._wires.update_instant()
 	check(out.value == false, "but settles after enough ticks")
 	main.free()
+
+# ---------- reordering the component list ----------
+
+func _def_names() -> Array:
+	return Lib.defs.keys()
+
+func test_move_def_reorders_and_persists() -> void:
+	for n in ["A", "B", "C"]:
+		Lib.defs[n] = {"parts": [], "wires": []}
+	check(Lib.move_def("C", -1), "move up succeeds")
+	check(_def_names() == ["A", "C", "B"], "order after moving C up: %s" % [_def_names()])
+	check(Lib.move_def("A", 1), "move down succeeds")
+	check(_def_names() == ["C", "A", "B"], "order after moving A down: %s" % [_def_names()])
+	Lib.defs = {}
+	Lib.load_defs()
+	check(_def_names() == ["C", "A", "B"], "order survives save/load: %s" % [_def_names()])
+
+func test_move_def_at_the_ends_is_a_noop() -> void:
+	for n in ["A", "B"]:
+		Lib.defs[n] = {"parts": [], "wires": []}
+	check(not Lib.move_def("A", -1), "first cannot go up")
+	check(not Lib.move_def("B", 1), "last cannot go down")
+	check(not Lib.move_def("Nope", 1), "unknown name ignored")
+	check(_def_names() == ["A", "B"], "order unchanged")
+
+func test_main_palette_follows_order() -> void:
+	for n in ["A", "B"]:
+		Lib.defs[n] = {"parts": [], "wires": []}
+	var main := _spawn_main()
+	var rows: Array = main._palette_box.get_children().slice(3)
+	check(rows.size() == 2, "two saved rows")
+	check(rows[0].get_child(0).text.begins_with("A") and rows[1].get_child(0).text.begins_with("B"), "initial order A, B")
+	check(rows[0].get_child(1).disabled and not rows[1].get_child(1).disabled, "up disabled on first only")
+	Lib.move_def("B", -1)
+	main._rebuild_custom_palette()
+	rows = main._palette_box.get_children().slice(3)
+	check(rows.size() == 2 and rows[0].get_child(0).text.begins_with("B"), "palette shows B first after the move")
+	main.free()

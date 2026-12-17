@@ -40,7 +40,7 @@ static func load_defs() -> void:
 static func save_defs() -> void:
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
 	if f != null:
-		f.store_string(JSON.stringify(defs))
+		f.store_string(JSON.stringify(defs, "", false))   # keep insertion order (the palette order)
 
 ## Returns an error message, or "" if the circuit can be saved as a component.
 static func validate(comps: Array, def_name: String) -> String:
@@ -87,3 +87,19 @@ static func remove_def(def_name: String) -> String:
 	defs.erase(def_name)
 	save_defs()
 	return ""
+
+## Moves a saved component up (-1) or down (+1) in the list. Returns true if the order changed.
+static func move_def(def_name: String, direction: int) -> bool:
+	var names := defs.keys()
+	var i := names.find(def_name)
+	var j := i + direction
+	if i < 0 or j < 0 or j >= names.size():
+		return false
+	names[i] = names[j]
+	names[j] = def_name
+	var reordered := {}
+	for n in names:
+		reordered[n] = defs[n]
+	defs = reordered
+	save_defs()
+	return true

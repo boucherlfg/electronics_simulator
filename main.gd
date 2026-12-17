@@ -39,8 +39,7 @@ func _build_palette() -> void:
 	_add_palette_button("Digital source (drag me)", "source")
 	_add_palette_button("Output pin (drag me)", "output")
 	_add_palette_button("NAND gate (drag me)", "nand")
-	for def_name in Lib.defs:
-		_add_palette_button("%s (drag me)" % def_name, "custom:" + def_name)
+	_rebuild_custom_palette()
 
 func _style_button(b: Button) -> void:
 	for state in ["normal", "hover", "pressed", "focus"]:
@@ -159,30 +158,54 @@ func _process(_delta: float) -> void:
 	if _sim_refresh.is_valid():
 		_sim_refresh.call()
 
+const BUILTIN_COUNT := 3
+
 func _add_palette_button(text: String, type: String) -> void:
 	var b := Button.new()
 	b.text = text
 	_style_button(b)
 	b.button_down.connect(_on_palette_down.bind(type))
-	if not type.begins_with("custom:"):
-		_palette_box.add_child(b)
-		return
-	var row := HBoxContainer.new()
-	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(b)
+	_palette_box.add_child(b)
+
+## Rebuilds the rows of saved components (after adding, removing or reordering).
+func _rebuild_custom_palette() -> void:
+	while _palette_box.get_child_count() > BUILTIN_COUNT:
+		var old := _palette_box.get_child(_palette_box.get_child_count() - 1)
+		_palette_box.remove_child(old)
+		old.queue_free()
+	var names := Lib.defs.keys()
+	for idx in names.size():
+		var def_name: String = names[idx]
+		var row := HBoxContainer.new()
+		var b := Button.new()
+		b.text = "%s (drag me)" % def_name
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_style_button(b)
+		b.button_down.connect(_on_palette_down.bind("custom:" + def_name))
+		row.add_child(b)
+		row.add_child(_small_button("^", "Move up", idx == 0, func():
+			if Lib.move_def(def_name, -1):
+				_rebuild_custom_palette()))
+		row.add_child(_small_button("v", "Move down", idx == names.size() - 1, func():
+			if Lib.move_def(def_name, 1):
+				_rebuild_custom_palette()))
+		row.add_child(_small_button("x", "Remove from the component list", false, func():
+			var err := Lib.remove_def(def_name)
+			if err != "":
+				_toast(err)
+			else:
+				_rebuild_custom_palette()))
+		_palette_box.add_child(row)
+
+func _small_button(text: String, tip: String, disabled: bool, on_press: Callable) -> Button:
 	var x := Button.new()
-	x.text = "x"
-	x.tooltip_text = "Remove from the component list"
+	x.text = text
+	x.tooltip_text = tip
+	x.disabled = disabled
 	x.focus_mode = Control.FOCUS_NONE
 	_style_button(x)
-	x.pressed.connect(func():
-		var err := Lib.remove_def(type.substr(7))
-		if err != "":
-			_toast(err)
-		else:
-			row.queue_free())
-	row.add_child(x)
-	_palette_box.add_child(row)
+	x.pressed.connect(on_press)
+	return x
 
 func _toast(text: String) -> void:
 	var l := Label.new()
@@ -412,7 +435,7 @@ func _build_save_dialog() -> void:
 			return
 		Lib.defs[def_name] = Lib.serialize(comps, _wires.connections)
 		Lib.save_defs()
-		_add_palette_button("%s (drag me)" % def_name, "custom:" + def_name)
+		_rebuild_custom_palette()
 		name_edit.text = ""
 		msg.text = ""
 		center.visible = false
