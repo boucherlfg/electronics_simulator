@@ -153,16 +153,6 @@ func test_gates_chain_with_delay_per_stage() -> void:
 	tick(1)
 	check(o.value == true, "after 2 ticks double NOT of 1 is 1")
 
-func test_clock_period() -> void:
-	var c := mk("clock")
-	var seen := []
-	for i in 12:
-		tick()
-		seen.append(c.value)
-	# ticks 1..12: low for ticks 1-3, high for 4-7, low for 8-11, high at 12
-	check(seen == [false, false, false, true, true, true, true, false, false, false, false, true],
-			"clock waveform: %s" % [seen])
-
 # ---------- sequential behaviour ----------
 
 func _make_sr_latch() -> Dictionary:
@@ -394,6 +384,7 @@ func test_defs_persist_to_disk() -> void:
 func test_unknown_type_returns_null() -> void:
 	check(Lib.make("custom:DoesNotExist") == null, "unknown custom type -> null")
 	check(Lib.make("bogus") == null, "unknown type -> null")
+	check(Lib.make("clock") == null, "the clock part no longer exists")
 
 # ---------- main scene ----------
 
@@ -405,13 +396,13 @@ func _spawn_main() -> Node2D:
 func test_main_scene_loads() -> void:
 	var main := _spawn_main()
 	check(main._wires != null, "main created the wires node")
-	check(main._palette_box.get_child_count() == 4, "palette lists the 4 built-in parts")
+	check(main._palette_box.get_child_count() == 3, "palette lists the 3 built-in parts")
 	main.free()
 
 func test_main_palette_lists_saved_components() -> void:
 	_build_not_def("NOT")
 	var main := _spawn_main()
-	check(main._palette_box.get_child_count() == 5, "saved component appears in the palette")
+	check(main._palette_box.get_child_count() == 4, "saved component appears in the palette")
 	main.free()
 
 func test_main_decompose() -> void:

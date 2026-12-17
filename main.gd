@@ -39,7 +39,6 @@ func _build_palette() -> void:
 	_add_palette_button("Digital source (drag me)", "source")
 	_add_palette_button("Output pin (drag me)", "output")
 	_add_palette_button("NAND gate (drag me)", "nand")
-	_add_palette_button("Clock (drag me)", "clock")
 	for def_name in Lib.defs:
 		_add_palette_button("%s (drag me)" % def_name, "custom:" + def_name)
 

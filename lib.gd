@@ -4,7 +4,6 @@ extends RefCounted
 const SourceScript := preload("res://source.gd")
 const OutputScript := preload("res://output.gd")
 const NandScript := preload("res://nand.gd")
-const ClockScript := preload("res://clock.gd")
 const CustomScript := preload("res://custom.gd")
 static var save_path := "user://components.json"   # overridable for tests
 
@@ -16,7 +15,6 @@ static func make(type: String) -> Node2D:
 		"source": n = SourceScript.new()
 		"output": n = OutputScript.new()
 		"nand": n = NandScript.new()
-		"clock": n = ClockScript.new()
 		_:
 			if type.begins_with("custom:") and defs.has(type.substr(7)):
 				n = CustomScript.new()
@@ -30,7 +28,6 @@ static func prefix(type: String) -> String:
 		"source": return "S"
 		"output": return "O"
 		"nand": return "N"
-		"clock": return "C"
 	return "U"
 
 static func load_defs() -> void:

@@ -57,7 +57,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		connections.remove_at(_hover)
 		_hover = -1
 
-## Advance the simulation by one tick: every delayed part (gates, clocks) reads
+## Advance the simulation by one tick: every delayed part (gates and saved components) reads
 ## the levels from the previous tick, then all of them switch together.
 func step() -> void:
 	tick += 1
