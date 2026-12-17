@@ -1930,3 +1930,32 @@ func test_packed_clipboard_is_smaller_and_round_trips() -> void:
 	main._clear_grid()
 	check(not main._paste_text("esim1:@@@notbase64", Vector2.ZERO) and not main._paste_text("esim1:AAAA", Vector2.ZERO), "corrupt packed text is rejected")
 	main.free()
+
+func test_saved_sr_latch_resolves_at_power_up_and_holds() -> void:
+	# Two cross-coupled NANDs that start equal used to swap forever (both outputs flipping together).
+	var parts := [
+		{"id": "0", "type": "source", "name": "S", "pos": [0, 0], "rot": 0},
+		{"id": "1", "type": "source", "name": "R", "pos": [0, 100], "rot": 0},
+		{"id": "2", "type": "nand", "name": "N1", "pos": [200, 0], "rot": 0},
+		{"id": "3", "type": "nand", "name": "N2", "pos": [200, 100], "rot": 0},
+		{"id": "4", "type": "output", "name": "Q", "pos": [400, 0], "rot": 0},
+		{"id": "5", "type": "output", "name": "NQ", "pos": [400, 100], "rot": 0}]
+	var w := [["0", "out", "2", "a"], ["3", "out", "2", "b"], ["2", "out", "3", "a"], ["1", "out", "3", "b"],
+		["2", "out", "4", "in"], ["3", "out", "5", "in"]]
+	Lib.defs["SR"] = {"parts": parts, "wires": w}
+	var u := mk("custom:SR", "U")
+	var s := mk("source", "s"); var r := mk("source", "r")
+	var q := mk("output", "q"); var nq := mk("output", "nq")
+	wire(s, "out", u, "i_S"); wire(r, "out", u, "i_R")
+	wire(u, "o_Q", q, "in"); wire(u, "o_NQ", nq, "in")
+	s.value = true; r.value = true   # both inactive (active low)
+	tick(2)
+	check(q.value != nq.value, "the latch picked a side instead of oscillating (Q=%s ~Q=%s)" % [q.value, nq.value])
+	s.value = false; tick(2)
+	check(q.value and not nq.value, "set")
+	s.value = true; tick(2)
+	check(q.value and not nq.value, "holds after set is released")
+	r.value = false; tick(2)
+	check(not q.value and nq.value, "reset")
+	r.value = true; tick(2)
+	check(not q.value and nq.value, "holds after reset is released")

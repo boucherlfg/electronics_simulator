@@ -82,30 +82,49 @@ func next_value(ins: Dictionary, tick: int) -> bool:
 		_in_nodes[key].value = ins.get(key, false)
 	# The inner circuit settles completely within this one outer tick: keep running it
 	# until it stops changing (capped, so oscillators can't hang).
-	last_changed = _substep(tick)
-	var cap := parts.size() * 2 + 4
-	while last_changed and cap > 0:
-		cap -= 1
-		if not _substep(tick):
-			break
+	last_changed = _settle(tick, false)
+	if last_changed:
+		# It never settled. Parts that all switch together can lock into a symmetric flip-flop
+		# (two cross-coupled NANDs that start equal swap forever, which real gates would resolve
+		# through tiny differences). Try again letting the parts switch one after the other.
+		last_changed = _settle(tick, true)
 	queue_redraw()
 	return _out_nodes[_out_keys[0]].value if not _out_keys.is_empty() else false
 
-## One inner tick. Returns true if anything inside changed.
-func _substep(tick: int) -> bool:
+## Runs inner ticks until nothing changes. Returns true if it still had not settled (oscillating).
+func _settle(tick: int, sequential: bool) -> bool:
+	var changed := _substep(tick, sequential)
+	var cap := parts.size() * 2 + 4
+	while changed and cap > 0:
+		cap -= 1
+		changed = _substep(tick, sequential)
+	return changed
+
+## One inner tick. Returns true if anything inside changed. Normally every delayed part reads the
+## same snapshot and they switch together; `sequential` lets each one see the one before it.
+func _substep(tick: int, sequential := false) -> bool:
 	var changed := false
 	var lv := Nets.levels(conns)
-	var snapshot := {}
-	for n in parts:
-		if n.ticked:
-			snapshot[n] = Nets.inputs_of(n, lv)
-	var next := {}
-	for n in snapshot:
-		next[n] = n.next_value(snapshot[n], tick)
-	for n in next:
-		if n.value != next[n] or n.get("last_changed") == true:
-			changed = true
-		n.value = next[n]
+	if sequential:
+		for n in parts:
+			if not n.ticked:
+				continue
+			var v: bool = n.next_value(Nets.inputs_of(n, Nets.levels(conns)), tick)
+			if n.value != v or n.get("last_changed") == true:
+				changed = true
+			n.value = v
+	else:
+		var snapshot := {}
+		for n in parts:
+			if n.ticked:
+				snapshot[n] = Nets.inputs_of(n, lv)
+		var next := {}
+		for n in snapshot:
+			next[n] = n.next_value(snapshot[n], tick)
+		for n in next:
+			if n.value != next[n] or n.get("last_changed") == true:
+				changed = true
+			n.value = next[n]
 	lv = Nets.levels(conns)   # levels after the parts switched
 	for n in parts:
 		if not n.ticked:
