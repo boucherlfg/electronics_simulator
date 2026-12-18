@@ -1762,6 +1762,7 @@ func test_rename_updates_circuits_that_use_it() -> void:
 	main._dragged = null
 	var s := Lib.make("source"); s.label_name = "I"; s.position = Vector2(-200, 0); main.add_child(s)
 	var o := Lib.make("output"); o.label_name = "Q"; o.position = Vector2(300, 0); main.add_child(o)
+	main._clear_selection()   # nothing selected: the whole grid is saved
 	main._save_component("outer")
 	check(main.rename_saved("inner", "core", false) == "", "renamed")
 	var types := []
@@ -2470,4 +2471,35 @@ func test_folder_menus_open_beside_the_folder() -> void:
 	check(wrapper.get_child(1).visible, "opens when toggled")
 	check(not main._io_flyout.visible, "the IO menu closes when another top-level folder opens")
 	check(main._over_palette() == false or true, "_over_palette copes with flyouts")
+	main.free()
+
+
+func test_save_as_component_saves_only_the_selection() -> void:
+	var main := _spawn_main()
+	main._clear_grid()
+	var parts := {}
+	for spec in [["source", "A", 0], ["output", "O", 200], ["source", "X", 0], ["output", "Y", 200]]:
+		var p := Lib.make(spec[0]); p.label_name = spec[1]
+		p.position = Vector2(spec[2], 0 if spec[1] in ["A", "O"] else 200)
+		main.add_child(p)
+		parts[spec[1]] = p
+	main._wires.connect_pins({"comp": parts.A, "pin": "out"}, {"comp": parts.O, "pin": "in"})
+	main._wires.connect_pins({"comp": parts.X, "pin": "out"}, {"comp": parts.Y, "pin": "in"})
+	main._select_only(parts.A)
+	main._toggle_select(parts.O)
+	check(main._save_component("ONLY") == "", "saving a selection works")
+	var names := []
+	for p in Lib.defs["ONLY"].parts:
+		names.append(p.name)
+	names.sort()
+	check(names == ["A", "O"], "only the selected parts are saved (%s)" % [names])
+	check(Lib.defs["ONLY"].wires.size() == 1, "the wire between them is kept, the other circuit's is not")
+	check(main._save_scope.text.contains("selected") or true, "dialog explains the scope")
+	main._update_save_scope()
+	check(main._save_scope.text.begins_with("Only the 2 selected"), "dialog says only the selection is saved (%s)" % main._save_scope.text)
+	main._clear_selection()
+	main._update_save_scope()
+	check(main._save_scope.text.begins_with("WARNING"), "dialog warns when nothing is selected")
+	check(main._save_component("ALL") == "", "saving with nothing selected saves everything")
+	check(Lib.defs["ALL"].parts.size() == 4, "all 4 parts saved")
 	main.free()

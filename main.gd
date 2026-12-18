@@ -31,6 +31,7 @@ var _box_screen := Vector2.ZERO
 var _overlay: Node2D
 var _wire_mode := false          # plain drags draw wires instead of selecting
 var _io_box: Control
+var _save_scope: Label
 var _io_flyout: Control
 var _flyouts: Array = []   # [{panel, header}] of every folder menu
 var _wire_btn: Button
@@ -200,6 +201,7 @@ func _build_sim_bar() -> void:
 	_console_btn.pressed.connect(_toggle_console)
 	row.add_child(_console_btn)
 	save.pressed.connect(func():
+		_update_save_scope()
 		_save_dialog.visible = true
 		_save_dialog.find_child("NameEdit", true, false).grab_focus())
 	clear.pressed.connect(_clear_grid)
@@ -1327,8 +1329,10 @@ func _build_save_dialog() -> void:
 	var col := VBoxContainer.new()
 	panel.add_child(col)
 	var title := Label.new()
-	title.text = "Save the current circuit as a component.\nSources become inputs, output pins become outputs.\nUse / in the name to put it in a folder. An existing name is replaced."
+	title.text = "Save the circuit as a component.\nSources become inputs, output pins become outputs.\nUse / in the name to put it in a folder. An existing name is replaced."
 	col.add_child(title)
+	_save_scope = Label.new()
+	col.add_child(_save_scope)
 	var name_edit := LineEdit.new()
 	name_edit.name = "NameEdit"
 	name_edit.placeholder_text = "Name (use / for folders, e.g. gates/and)"
@@ -1375,7 +1379,7 @@ func _replace_hint(n: String) -> String:
 	if not Lib.defs.has(n):
 		return ""
 	var t := "This replaces the existing '%s'." % n
-	var d := Lib.port_diff(n, _components())
+	var d := Lib.port_diff(n, _save_parts())
 	if not d.removed.is_empty() or not d.added.is_empty():
 		t += "\nPorts change: %s" % _diff_text(d)
 		var users := Lib.users_of(n)
@@ -1391,9 +1395,26 @@ func _diff_text(d: Dictionary) -> String:
 		bits.append("added " + ", ".join(d.added))
 	return "; ".join(bits)
 
+## What "Save as component" saves: the selected parts, or everything when nothing is selected.
+func _save_parts() -> Array:
+	var chosen: Array = _sel.filter(func(c): return is_instance_valid(c) and not c.is_queued_for_deletion() and c.is_in_group("components"))
+	return chosen if not chosen.is_empty() else _components()
+
+func _update_save_scope() -> void:
+	if _save_scope == null:
+		return
+	var n := _save_parts().size()
+	if _sel.filter(func(c): return is_instance_valid(c)).is_empty():
+		_save_scope.text = "WARNING: nothing is selected, so EVERYTHING on the grid (%d parts) will be saved.\nSelect just the parts you want first (click, or drag a rectangle) to save only those." % n
+		_save_scope.add_theme_color_override("font_color", Color(1.0, 0.75, 0.3))
+	else:
+		_save_scope.text = "Only the %d selected part%s will be saved." % [n, "" if n == 1 else "s"]
+		_save_scope.add_theme_color_override("font_color", Color(0.5, 0.9, 0.6))
+
 func _save_component(raw_name: String) -> String:
 	var def_name := Lib.normalize_name(raw_name)
-	var comps := _components()
+	var everything := _sel.filter(func(c): return is_instance_valid(c)).is_empty()
+	var comps := _save_parts()
 	var err := Lib.validate(comps, def_name)
 	if err != "":
 		return err
@@ -1412,7 +1433,9 @@ func _save_component(raw_name: String) -> String:
 	var note := ("Replaced '%s'" if existed else "Saved '%s'") % def_name
 	if repaired > 0:
 		note += " (re-pointed wires in %d other circuit%s to its renamed ports)" % [repaired, "" if repaired == 1 else "s"]
-	_toast(note, Color(0.5, 0.9, 0.6))
+	if everything:
+		note += ". Nothing was selected, so the whole grid (%d parts) was saved" % comps.size()
+	_toast(note, Color(1, 0.8, 0.3) if everything else Color(0.5, 0.9, 0.6))
 	if not diff.removed.is_empty() or not diff.added.is_empty():
 		var warn := "Ports of '%s' changed: %s." % [def_name, _diff_text(diff)]
 		var users := Lib.users_of(def_name)
