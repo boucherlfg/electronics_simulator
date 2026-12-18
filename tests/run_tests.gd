@@ -2503,3 +2503,34 @@ func test_save_as_component_saves_only_the_selection() -> void:
 	check(main._save_component("ALL") == "", "saving with nothing selected saves everything")
 	check(Lib.defs["ALL"].parts.size() == 4, "all 4 parts saved")
 	main.free()
+
+
+func test_change_on_a_later_output_still_propagates() -> void:
+	# SPLIT has two outputs: O1 is always 0, O2 follows its input. Only O2 ever changes.
+	Lib.defs["SPLIT"] = {
+		"parts": [
+			{"id": "s", "type": "source", "name": "S", "pos": [0, 0], "rot": 0},
+			{"id": "o1", "type": "output", "name": "O1", "pos": [200, 0], "rot": 0},
+			{"id": "o2", "type": "output", "name": "O2", "pos": [200, 60], "rot": 0}],
+		"wires": [["s", "out", "o2", "in"]]}
+	# CHAIN: X -> SPLIT -> NAND(a=b) -> Q. Q must be NOT X.
+	Lib.defs["CHAIN"] = {
+		"parts": [
+			{"id": "x", "type": "source", "name": "X", "pos": [0, 0], "rot": 0},
+			{"id": "sp", "type": "custom:SPLIT", "name": "", "pos": [100, 0], "rot": 0},
+			{"id": "n", "type": "nand", "name": "", "pos": [300, 0], "rot": 0},
+			{"id": "q", "type": "output", "name": "Q", "pos": [400, 0], "rot": 0}],
+		"wires": [["x", "out", "sp", "i_S"], ["sp", "o_O2", "n", "a"], ["sp", "o_O2", "n", "b"], ["n", "out", "q", "in"]]}
+	var s := mk("source", "X")
+	var u := mk("custom:CHAIN")
+	var o := mk("output", "Q")
+	wire(s, "out", u, "i_X")
+	wire(u, "o_Q", o, "in")
+	tick(3)
+	check(o.value == true, "X=0 -> Q=1")
+	set_src(s, true)
+	tick(3)
+	check(o.value == false, "X=1 -> Q=0: a change on the second output of a saved part is noticed")
+	set_src(s, false)
+	tick(3)
+	check(o.value == true, "X=0 again -> Q=1")

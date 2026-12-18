@@ -79,7 +79,29 @@ func pins() -> Dictionary:
 func out_value(pin: String):
 	return _out_nodes[pin].value if _out_nodes.has(pin) else false
 
+## True if any output changed on the last evaluation. (`value` is only the first output, so the
+## circuit around this part could otherwise miss a change on the second, third... output and stop
+## settling too early.)
+var out_changed := false
+
+func _out_signature() -> Array:
+	var sig := []
+	for k in _out_keys:
+		sig.append(_out_nodes[k].value)
+	return sig
+
 func next_value(ins: Dictionary, tick: int):
+	var before := _out_signature()
+	var result = _next_value(ins, tick)
+	var after := _out_signature()
+	out_changed = false
+	for i in before.size():
+		if Nets.differs(before[i], after[i]):
+			out_changed = true
+			break
+	return result
+
+func _next_value(ins: Dictionary, tick: int):
 	_compile()
 	var memo_key := -1
 	if _pure:
@@ -310,7 +332,7 @@ func _substep(tick: int, sequential := false) -> bool:
 	if sequential:
 		for n in _ticked_list:
 			var v = n.next_value(_ins_of(n, _net_levels()), tick)
-			if Nets.differs(n.value, v) or n.get("last_changed") == true:
+			if Nets.differs(n.value, v) or n.get("last_changed") == true or n.get("out_changed") == true:
 				changed = true
 			n.value = v
 	else:
@@ -320,7 +342,7 @@ func _substep(tick: int, sequential := false) -> bool:
 			next.append(n.next_value(_ins_of(n, lv), tick))
 		for i in _ticked_list.size():
 			var n: Node2D = _ticked_list[i]
-			if Nets.differs(n.value, next[i]) or n.get("last_changed") == true:
+			if Nets.differs(n.value, next[i]) or n.get("last_changed") == true or n.get("out_changed") == true:
 				changed = true
 			n.value = next[i]
 	var lv2 := _net_levels()   # levels after the parts switched
