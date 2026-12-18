@@ -2569,6 +2569,13 @@ func test_camera_has_no_keyboard_panning() -> void:
 		z.pressed = true
 		cam._unhandled_input(z)
 	check(cam.zoom == Vector2.ONE, "+ and - don't zoom the camera")
+	cam.position = Vector2(50, 60)
+	cam.zoom = Vector2(2, 2)
+	var home := InputEventKey.new()
+	home.keycode = KEY_HOME
+	home.pressed = true
+	cam._unhandled_input(home)
+	check(cam.position == Vector2(50, 60) and cam.zoom == Vector2(2, 2), "Home no longer resets the view")
 	check(not cam.has_method("_process"), "the camera no longer polls keys each frame")
 	cam.free()
 

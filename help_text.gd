@@ -50,7 +50,7 @@ static func _controls() -> String:
 		+ key("W") + "  wire mode (draw wires from anywhere); " + key("Esc") + " leaves it. Holding " + key("Shift") + " does the same temporarily\n" \
 		+ key("Ctrl+Z") + " undo     " + key("Ctrl+Y") + " or " + key("Ctrl+Shift+Z") + " redo\n" \
 		+ key("Ctrl+C") + " copy    " + key("Ctrl+X") + " cut    " + key("Ctrl+V") + " paste at the mouse\n" \
-		+ key("Home") + "  reset the view     " + key("`") + "  open or close the Console\n" \
+		+ key("`") + "  open or close the Console\n" \
 		+ h("Bottom bar") \
 		+ "[b]Pause / Step / Reset[/b] control the clock; the slider sets ticks per second. [b]Undo / Redo[/b]. [b]Save as component[/b]. [b]Clear[/b] empties the grid. [b]Console[/b] shows errors and warnings."
 

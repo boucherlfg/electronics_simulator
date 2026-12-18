@@ -29,11 +29,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		position += (event as InputEventPanGesture).delta * 10.0 / zoom.x
 	elif event is InputEventMagnifyGesture and not zoom_locked:
 		_zoom_at(get_viewport().get_mouse_position(), (event as InputEventMagnifyGesture).factor)
-	elif event is InputEventKey and event.pressed and not event.echo:
-		match (event as InputEventKey).keycode:
-			KEY_HOME:
-				position = Vector2.ZERO
-				zoom = Vector2.ONE
 
 ## Zoom keeping the world point under `screen_pos` fixed.
 func _zoom_at(screen_pos: Vector2, factor: float) -> void:
