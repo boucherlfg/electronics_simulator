@@ -2534,3 +2534,18 @@ func test_change_on_a_later_output_still_propagates() -> void:
 	set_src(s, false)
 	tick(3)
 	check(o.value == true, "X=0 again -> Q=1")
+
+
+func test_help_is_split_into_pages() -> void:
+	var main := _spawn_main()
+	var tabs: TabContainer = main.find_child("HelpTabs", true, false)
+	check(tabs != null and tabs.get_tab_count() == 5, "help has 5 tabs")
+	var names := []
+	for i in tabs.get_tab_count():
+		names.append(tabs.get_tab_title(i))
+	check(names == ["Start here", "Controls", "Parts", "Wires", "Tips"], "tab names (%s)" % [names])
+	var start: RichTextLabel = tabs.get_child(0)
+	check(start.text.contains("Step 1") and start.text.contains("Step 5"), "the first page is a step-by-step tutorial")
+	for i in tabs.get_tab_count():
+		check(tabs.get_child(i).text.length() > 300, "page %d has content" % i)
+	main.free()

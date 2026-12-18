@@ -2,6 +2,7 @@ extends Node2D
 
 const Lib := preload("res://lib.gd")
 const Log := preload("res://log.gd")
+const HelpText := preload("res://help_text.gd")
 const CELL := 20.0
 const CLICK_SLOP := 4.0   # screen px of movement still counted as a click
 
@@ -116,19 +117,22 @@ func _build_info() -> void:
 	panel.offset_left = -10.0
 	panel.offset_right = -10.0
 	panel.offset_top = 52.0
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	panel.add_child(scroll)
-	var help: Label = $UI/Help
-	help.reparent(scroll, false)
-	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	help.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	# fit the window: wrap at the available width, scroll when taller than the window
+	var tabs := TabContainer.new()
+	tabs.name = "HelpTabs"
+	panel.add_child(tabs)
+	for page in HelpText.pages():
+		var rt := RichTextLabel.new()
+		rt.name = page[0]
+		rt.bbcode_enabled = true
+		rt.text = page[1]
+		rt.scroll_active = true
+		rt.selection_enabled = true
+		rt.focus_mode = Control.FOCUS_NONE
+		tabs.add_child(rt)
+	# fit the window: as wide as is useful, scrolling inside each page when it is taller than the window
 	var fit := func():
 		var vp := get_viewport().get_visible_rect().size
-		var w := clampf(vp.x - 40.0, 200.0, 620.0)
-		scroll.custom_minimum_size = Vector2(w, clampf(vp.y - 120.0, 100.0, 640.0))
-		help.custom_minimum_size = Vector2(w - 24.0, 0)
+		tabs.custom_minimum_size = Vector2(clampf(vp.x - 40.0, 240.0, 640.0), clampf(vp.y - 140.0, 160.0, 600.0))
 	fit.call()
 	get_viewport().size_changed.connect(fit)
 	var btn := Button.new()
