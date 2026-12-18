@@ -2589,3 +2589,28 @@ func test_help_open_locks_the_wheel_zoom() -> void:
 	wheel.call()
 	check(cam.zoom.x > z1, "wheel zooms again once help is closed")
 	main.free()
+
+
+func test_console_open_locks_the_wheel_zoom() -> void:
+	var main := _spawn_main()
+	var cam: Camera2D = main.get_node("Camera")
+	var wheel := func():
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_WHEEL_UP
+		e.pressed = true
+		e.position = Vector2(300, 300)
+		cam._unhandled_input(e)
+	main._toggle_console()
+	var z0 := cam.zoom.x
+	wheel.call()
+	check(cam.zoom.x == z0, "wheel does not zoom while the console is open")
+	# still locked if help is also open, then closed: the console keeps the lock
+	var help: Control = main.find_child("HelpTabs", true, false).get_parent()
+	help.visible = true
+	help.visible = false
+	wheel.call()
+	check(cam.zoom.x == z0, "closing the help doesn't unlock while the console is open")
+	main._toggle_console()
+	wheel.call()
+	check(cam.zoom.x > z0, "wheel zooms again once both are closed")
+	main.free()

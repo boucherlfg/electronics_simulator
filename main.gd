@@ -32,6 +32,7 @@ var _box_screen := Vector2.ZERO
 var _overlay: Node2D
 var _wire_mode := false          # plain drags draw wires instead of selecting
 var _io_box: Control
+var _help_panel: Control
 var _save_scope: Label
 var _io_flyout: Control
 var _flyouts: Array = []   # [{panel, header}] of every folder menu
@@ -118,7 +119,8 @@ func _build_info() -> void:
 	panel.offset_right = -10.0
 	panel.offset_top = 52.0
 	# while the help is open, the mouse wheel scrolls it instead of zooming the grid behind it
-	panel.visibility_changed.connect(func(): $Camera.zoom_locked = panel.visible)
+	_help_panel = panel
+	panel.visibility_changed.connect(_update_zoom_lock)
 	var tabs := TabContainer.new()
 	tabs.name = "HelpTabs"
 	panel.add_child(tabs)
@@ -539,6 +541,7 @@ func _build_console() -> void:
 	panel.offset_top = -330.0
 	panel.offset_bottom = -64.0
 	_console = panel
+	panel.visibility_changed.connect(_update_zoom_lock)
 	var col := VBoxContainer.new()
 	panel.add_child(col)
 	var head := HBoxContainer.new()
@@ -560,6 +563,12 @@ func _build_console() -> void:
 	_console_text.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
 	_console_text.add_theme_color_override("font_readonly_color", Color(0.85, 0.88, 0.92))
 	col.add_child(_console_text)
+
+## While the help or the console is open, the mouse wheel scrolls it instead of zooming the grid.
+func _update_zoom_lock() -> void:
+	var help_open: bool = _help_panel != null and _help_panel.visible
+	var console_open: bool = _console != null and _console.visible
+	$Camera.zoom_locked = help_open or console_open
 
 func _toggle_console() -> void:
 	_console.visible = not _console.visible
