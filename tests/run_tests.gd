@@ -2549,3 +2549,19 @@ func test_help_is_split_into_pages() -> void:
 	for i in tabs.get_tab_count():
 		check(tabs.get_child(i).text.length() > 300, "page %d has content" % i)
 	main.free()
+
+
+func test_camera_has_no_keyboard_panning() -> void:
+	var cam: Camera2D = load("res://camera.gd").new()
+	root.add_child(cam)
+	cam.position = Vector2(10, 20)
+	for k in [KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_W, KEY_A, KEY_S, KEY_D]:
+		var e := InputEventKey.new()
+		e.keycode = k
+		e.physical_keycode = k
+		e.pressed = true
+		Input.parse_input_event(e)
+	cam._process(1.0) if cam.has_method("_process") else null
+	check(cam.position == Vector2(10, 20), "arrow keys and WASD don't move the camera")
+	check(not cam.has_method("_process"), "the camera no longer polls keys each frame")
+	cam.free()

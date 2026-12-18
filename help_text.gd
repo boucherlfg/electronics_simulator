@@ -42,7 +42,7 @@ static func _controls() -> String:
 		+ "• [b]Drag[/b] a part to move it (the whole selection moves together). Drag from a pin to draw a wire.\n" \
 		+ "• [b]Drag on empty space[/b] for a selection rectangle; add " + key("Ctrl") + " to add to the selection. " + key("Ctrl") + "+click toggles one part.\n" \
 		+ "• [b]Click a name[/b] above a part to rename it. [b]Double-click a note[/b] to edit its text.\n" \
-		+ "• [b]Wheel[/b] zooms. [b]Middle or right drag[/b] pans.\n" \
+		+ "• [b]Wheel[/b] zooms. [b]Middle or right drag[/b] pans (there are no keyboard pan keys).\n" \
 		+ "• [b]Drop on the palette[/b] to delete what you are dragging.\n" \
 		+ h("Keyboard") \
 		+ key("Delete") + " / " + key("Backspace") + "  delete the selection\n" \
@@ -50,7 +50,7 @@ static func _controls() -> String:
 		+ key("W") + "  wire mode (draw wires from anywhere); " + key("Esc") + " leaves it. Holding " + key("Shift") + " does the same temporarily\n" \
 		+ key("Ctrl+Z") + " undo     " + key("Ctrl+Y") + " or " + key("Ctrl+Shift+Z") + " redo\n" \
 		+ key("Ctrl+C") + " copy    " + key("Ctrl+X") + " cut    " + key("Ctrl+V") + " paste at the mouse\n" \
-		+ "Arrow keys pan     " + key("Home") + "  reset the view     " + key("`") + "  open or close the Console\n" \
+		+ key("Home") + "  reset the view     " + key("`") + "  open or close the Console\n" \
 		+ h("Bottom bar") \
 		+ "[b]Pause / Step / Reset[/b] control the clock; the slider sets ticks per second. [b]Undo / Redo[/b]. [b]Save as component[/b]. [b]Clear[/b] empties the grid. [b]Console[/b] shows errors and warnings."
 

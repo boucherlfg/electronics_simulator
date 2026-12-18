@@ -4,7 +4,6 @@ extends Camera2D
 const MIN_ZOOM := 0.1
 const MAX_ZOOM := 8.0
 const ZOOM_STEP := 1.15
-const KEY_PAN_SPEED := 800.0
 
 var _dragging := false
 
@@ -36,15 +35,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_HOME:
 				position = Vector2.ZERO
 				zoom = Vector2.ONE
-
-func _process(delta: float) -> void:
-	var dir := Vector2(
-		float(Input.is_physical_key_pressed(KEY_RIGHT))
-		- float(Input.is_physical_key_pressed(KEY_LEFT)),
-		float(Input.is_physical_key_pressed(KEY_DOWN))
-		- float(Input.is_physical_key_pressed(KEY_UP)))
-	if dir != Vector2.ZERO:
-		position += dir.normalized() * KEY_PAN_SPEED * delta / zoom.x
 
 ## Zoom keeping the world point under `screen_pos` fixed.
 func _zoom_at(screen_pos: Vector2, factor: float) -> void:
