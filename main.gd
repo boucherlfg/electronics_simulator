@@ -117,6 +117,8 @@ func _build_info() -> void:
 	panel.offset_left = -10.0
 	panel.offset_right = -10.0
 	panel.offset_top = 52.0
+	# while the help is open, the mouse wheel scrolls it instead of zooming the grid behind it
+	panel.visibility_changed.connect(func(): $Camera.zoom_locked = panel.visible)
 	var tabs := TabContainer.new()
 	tabs.name = "HelpTabs"
 	panel.add_child(tabs)

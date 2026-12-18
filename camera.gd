@@ -6,6 +6,7 @@ const MAX_ZOOM := 8.0
 const ZOOM_STEP := 1.15
 
 var _dragging := false
+var zoom_locked := false   # true while the help page is open: the wheel scrolls the help, not the grid
 
 func _ready() -> void:
 	make_current()
@@ -15,16 +16,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mb := event as InputEventMouseButton
 		match mb.button_index:
 			MOUSE_BUTTON_WHEEL_UP:
-				_zoom_at(mb.position, ZOOM_STEP)
+				if not zoom_locked:
+					_zoom_at(mb.position, ZOOM_STEP)
 			MOUSE_BUTTON_WHEEL_DOWN:
-				_zoom_at(mb.position, 1.0 / ZOOM_STEP)
+				if not zoom_locked:
+					_zoom_at(mb.position, 1.0 / ZOOM_STEP)
 			MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT:
 				_dragging = mb.pressed
 	elif event is InputEventMouseMotion and _dragging:
 		position -= (event as InputEventMouseMotion).relative / zoom.x
-	elif event is InputEventPanGesture:
+	elif event is InputEventPanGesture and not zoom_locked:
 		position += (event as InputEventPanGesture).delta * 10.0 / zoom.x
-	elif event is InputEventMagnifyGesture:
+	elif event is InputEventMagnifyGesture and not zoom_locked:
 		_zoom_at(get_viewport().get_mouse_position(), (event as InputEventMagnifyGesture).factor)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match (event as InputEventKey).keycode:

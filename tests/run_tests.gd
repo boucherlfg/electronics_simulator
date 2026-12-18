@@ -2565,3 +2565,27 @@ func test_camera_has_no_keyboard_panning() -> void:
 	check(cam.position == Vector2(10, 20), "arrow keys and WASD don't move the camera")
 	check(not cam.has_method("_process"), "the camera no longer polls keys each frame")
 	cam.free()
+
+
+func test_help_open_locks_the_wheel_zoom() -> void:
+	var main := _spawn_main()
+	var cam: Camera2D = main.get_node("Camera")
+	var tabs: Control = main.find_child("HelpTabs", true, false)
+	var panel: Control = tabs.get_parent()
+	var wheel := func():
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_WHEEL_UP
+		e.pressed = true
+		e.position = Vector2(300, 300)
+		cam._unhandled_input(e)
+	var z0 := cam.zoom.x
+	wheel.call()
+	check(cam.zoom.x > z0, "wheel zooms the grid while help is closed")
+	panel.visible = true
+	var z1 := cam.zoom.x
+	wheel.call()
+	check(cam.zoom.x == z1, "wheel does not zoom while help is open")
+	panel.visible = false
+	wheel.call()
+	check(cam.zoom.x > z1, "wheel zooms again once help is closed")
+	main.free()
