@@ -31,10 +31,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		_zoom_at(get_viewport().get_mouse_position(), (event as InputEventMagnifyGesture).factor)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match (event as InputEventKey).keycode:
-			KEY_EQUAL, KEY_PLUS, KEY_KP_ADD:
-				_zoom_at(get_viewport_rect().size / 2.0, ZOOM_STEP)
-			KEY_MINUS, KEY_KP_SUBTRACT:
-				_zoom_at(get_viewport_rect().size / 2.0, 1.0 / ZOOM_STEP)
 			KEY_HOME:
 				position = Vector2.ZERO
 				zoom = Vector2.ONE
