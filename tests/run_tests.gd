@@ -2448,7 +2448,7 @@ func test_palette_has_io_folder() -> void:
 			var names := []
 			for b in c.get_child(1).get_child(0).get_children():
 				names.append(b.text)
-			check(names == ["Digital source", "Output pin", "Hex input", "Hex output", "Hex to Binary", "Binary to Hex"], "IO folder lists all inputs and outputs (%s)" % [names])
+			check(names == ["Input pin", "Output pin", "Hex input", "Hex output", "Hex to Binary", "Binary to Hex"], "IO folder lists all inputs and outputs (%s)" % [names])
 	check(found, "palette has an IO folder")
 	main.free()
 

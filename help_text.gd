@@ -23,7 +23,7 @@ static func pages() -> Array:
 static func _start() -> String:
 	return TITLE % "Build your first circuit" + "\nIn about two minutes you will build a NOT gate, test it, and save it as a reusable part.\n" \
 		+ step(1, "Place three parts") \
-		+ "Open the [b]IO[/b] folder (top left) and drag a [b]Digital source[/b] onto the grid. Drag an [b]Output pin[/b] next to it, and a [b]NAND gate[/b] in between.\n" \
+		+ "Open the [b]IO[/b] folder (top left) and drag a [b]Input pin[/b] onto the grid. Drag an [b]Output pin[/b] next to it, and a [b]NAND gate[/b] in between.\n" \
 		+ step(2, "Connect them") \
 		+ "Drag from a pin to another pin. Blue arrowheads are inputs, orange dots are outputs. Wire the source to [b]both[/b] NAND inputs, then the NAND output to the output pin.\n" \
 		+ step(3, "Run it") \
@@ -56,7 +56,7 @@ static func _controls() -> String:
 
 static func _parts() -> String:
 	return TITLE % "Inputs and outputs (IO folder)" + "\n" \
-		+ "• [b]Digital source[/b]: a 1-bit input. Click to flip 0 / 1.\n" \
+		+ "• [b]Input pin[/b]: a 1-bit input. Click to flip 0 / 1.\n" \
 		+ "• [b]Output pin[/b]: a 1-bit lamp that shows the level on its wire.\n" \
 		+ "• [b]Hex input[/b]: a 4-bit input. Click to count 0, 1 ... F. [b]Hex output[/b]: shows the digit 0-F.\n" \
 		+ "• [b]Hex to Binary[/b]: one hex wire in, four 1-bit outputs b0-b3 (b0 is the least significant bit). [b]Binary to Hex[/b] does the reverse. Neither adds delay.\n" \

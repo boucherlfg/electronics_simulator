@@ -282,7 +282,7 @@ func _build_io_folder() -> void:
 	var inner := VBoxContainer.new()
 	var margin := _make_flyout(header, inner, true)
 	wrapper.add_child(margin)
-	_add_palette_button("Digital source", "source", "A 1-bit input: click it to switch 0/1. Drag out onto the grid to place it", inner)
+	_add_palette_button("Input pin", "source", "A 1-bit input: click it to switch 0/1. Drag out onto the grid to place it", inner)
 	_add_palette_button("Output pin", "output", "A 1-bit output lamp. Drag out onto the grid to place it", inner)
 	_add_palette_button("Hex input", "hexsource", "A hex input (4 bits on one wire): click it to count 0 to F. Drag out onto the grid to place it", inner)
 	_add_palette_button("Hex output", "hexoutput", "A hex output: shows the digit 0 to F on a hex wire. Drag out onto the grid to place it", inner)

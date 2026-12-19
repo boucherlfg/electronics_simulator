@@ -1,5 +1,5 @@
 extends "res://component.gd"
-## Digital source: click to toggle between 0 and 1.
+## Input pin: click to toggle between 0 and 1.
 
 const PREFIX := "S"
 
