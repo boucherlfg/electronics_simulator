@@ -187,6 +187,8 @@ var _n_nets := 0
 var _drivers: Array = []         # net -> [[part, pin], ...] of output pins on it
 var _in_nets := {}               # part -> [[pin, net], ...] of its input pins (all other inputs read false)
 var _io_net := {}                # junction -> net
+var _switches: Array = []        # [transistor, net of a, net of b]
+var _held: Array = []            # net -> level it had when last driven (floating nets keep it)
 var _ticked_list: Array = []
 var _plain_list: Array = []
 
@@ -224,6 +226,7 @@ func _compile() -> void:
 		if not net_id.has(r):
 			net_id[r] = net_id.size()
 	_n_nets = net_id.size()
+	var _sw_nets := {}
 	_drivers = []
 	for i in _n_nets:
 		_drivers.append([])
@@ -240,12 +243,22 @@ func _compile() -> void:
 			_in_nets[p].append([pin, n])
 		elif p.type_id == "junction":
 			_io_net[p] = n
+		elif p.has_method("conducts"):
+			if not _sw_nets.has(p):
+				_sw_nets[p] = {}
+			_sw_nets[p][pin] = n
 	for p in parts:
 		if p.ticked:
 			_ticked_list.append(p)
 		else:
 			_plain_list.append(p)
-	_pure = _input_bits() <= 60 and _acyclic()
+	for p in _sw_nets:
+		if _sw_nets[p].has("a") and _sw_nets[p].has("b"):
+			_switches.append([p, _sw_nets[p].a, _sw_nets[p].b])
+	_held = []
+	_held.resize(_n_nets)
+	_held.fill(false)
+	_pure = _switches.is_empty() and _input_bits() <= 60 and _acyclic()
 
 ## True if no signal can travel in a loop, and every nested saved part is itself feedback-free.
 func _acyclic() -> bool:
@@ -296,10 +309,13 @@ func _input_bits() -> int:
 		t += _pins[k].bits
 	return t
 
-## Level of every net: true if any output pin on it is high.
+## Level of every net. Outputs on a net that agree give its level; if they disagree it reads 0.
+## Conducting transistors join their two nets. A net nobody drives keeps the level it last had.
 func _net_levels() -> Array:
 	var lv := []
 	lv.resize(_n_nets)
+	var driven := []
+	var clashed := []
 	for i in _n_nets:
 		var level = false
 		var first := true
@@ -315,6 +331,42 @@ func _net_levels() -> Array:
 		if clash:   # outputs that disagree: the net reads 0
 			level = 0 if typeof(level) == TYPE_INT else false
 		lv[i] = level
+		driven.append(not first)
+		clashed.append(clash)
+	if _switches.is_empty():
+		return lv
+	var par := range(_n_nets)
+	var find := func(i: int) -> int:
+		while par[i] != i:
+			par[i] = par[par[i]]
+			i = par[i]
+		return i
+	for s in _switches:
+		if s[0].conducts():
+			var ra: int = find.call(s[1])
+			var rb: int = find.call(s[2])
+			if ra != rb:
+				par[ra] = rb
+	var g_level := {}
+	var g_clash := {}
+	var g_held := {}
+	for i in _n_nets:
+		var r: int = find.call(i)
+		if driven[i]:
+			if clashed[i]:
+				g_clash[r] = true
+			if not g_level.has(r):
+				g_level[r] = lv[i]
+			elif Nets.differs(g_level[r], lv[i]):
+				g_clash[r] = true
+		g_held[r] = Nets.merge(g_held[r], _held[i]) if g_held.has(r) else _held[i]
+	for r in g_clash:
+		g_level[r] = 0 if typeof(g_level[r]) == TYPE_INT else false
+	for i in _n_nets:
+		var r: int = find.call(i)
+		lv[i] = g_level[r] if g_level.has(r) else g_held[r]
+		if g_level.has(r):
+			_held[i] = lv[i]
 	return lv
 
 func _ins_of(p: Node2D, lv: Array) -> Dictionary:
@@ -362,6 +414,7 @@ func _substep(tick: int, sequential := false) -> bool:
 	return changed
 
 func reset_state() -> void:
+	_held.fill(false)
 	_settled = false
 	_oscillating = false
 	_last_ins = {}

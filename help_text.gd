@@ -62,6 +62,8 @@ static func _parts() -> String:
 		+ "• [b]Hex to Binary[/b]: one hex wire in, four 1-bit outputs b0-b3 (b0 is the least significant bit). [b]Binary to Hex[/b] does the reverse. Neither adds delay.\n" \
 		+ h("Logic and notes") \
 		+ "• [b]NAND gate[/b]: the one building block. Output is NOT (a AND b), after one tick.\n" \
+		+ "• [b]ON / OFF[/b] (IO folder): rails that always drive 1 / 0.\n" \
+		+ "• [b]N-transistor / P-transistor[/b]: a switch. Its top and bottom pins are joined while it conducts: an N when its gate is 1, a P when its gate is 0 (one tick after the gate changes). Pull a wire up through P-transistors from ON and down through N-transistors to OFF to build a NAND without the built-in gate. If both rails get joined the wire turns red (a short); a wire nothing drives keeps its last level.\n" \
 		+ "• [b]Note[/b]: a sticky note for the grid (several lines). It has no pins and does not affect the simulation.\n" \
 		+ h("Saved components") \
 		+ "Parts you saved appear below the Wire button. A [b]/[/b] in a name makes folders; click a folder to open its menu to the right.\n" \

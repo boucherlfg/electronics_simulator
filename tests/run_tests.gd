@@ -416,7 +416,7 @@ func _spawn_main() -> Node2D:
 func test_main_scene_loads() -> void:
 	var main := _spawn_main()
 	check(main._wires != null, "main created the wires node")
-	check(main._palette_box.get_child_count() == 5 and main._custom_box.get_child_count() == 0, "palette has the 4 built-in parts (+wire, +saved box) and no saved ones")
+	check(main._palette_box.get_child_count() == 7 and main._custom_box.get_child_count() == 0, "palette has the 4 built-in parts (+wire, +saved box) and no saved ones")
 	main.free()
 
 func test_main_palette_lists_saved_components() -> void:
@@ -2454,7 +2454,7 @@ func test_palette_has_io_folder() -> void:
 			var names := []
 			for b in c.get_child(1).get_child(0).get_children():
 				names.append(b.text)
-			check(names == ["Input pin", "Output pin", "Hex input", "Hex output", "Hex to Binary", "Binary to Hex"], "IO folder lists all inputs and outputs (%s)" % [names])
+			check(names == ["Input pin", "Output pin", "Hex input", "Hex output", "ON (1)", "OFF (0)", "Hex to Binary", "Binary to Hex"], "IO folder lists all inputs and outputs (%s)" % [names])
 	check(found, "palette has an IO folder")
 	main.free()
 
@@ -2700,3 +2700,168 @@ func test_clash_inside_a_saved_circuit_reads_zero() -> void:
 	set_src(sb, false)
 	tick(3)
 	check(o.value == false, "disagree: reads 0")
+
+
+# ---------- switch-level parts: ON, OFF, transistors ----------
+
+func _cmos_nand(a: Node2D, b: Node2D, out_pin_target: Node2D, out_pin: String) -> void:
+	var on := mk("on")
+	var off := mk("off")
+	var p1 := mk("ptrans")
+	var p2 := mk("ptrans")
+	var n1 := mk("ntrans")
+	var n2 := mk("ntrans")
+	var j := mk("junction")
+	var m := mk("junction")
+	wire(on, "out", p1, "a")
+	wire(on, "out", p2, "a")
+	wire(p1, "b", j, "io")
+	wire(p2, "b", j, "io")
+	wire(j, "io", n1, "a")
+	wire(n1, "b", m, "io")
+	wire(m, "io", n2, "a")
+	wire(n2, "b", off, "out")
+	wire(a, "out", p1, "g")
+	wire(a, "out", n1, "g")
+	wire(b, "out", p2, "g")
+	wire(b, "out", n2, "g")
+	wire(j, "io", out_pin_target, out_pin)
+
+func test_rails_drive_constants() -> void:
+	var on := mk("on")
+	var off := mk("off")
+	var o1 := mk("output")
+	var o2 := mk("output")
+	wire(on, "out", o1, "in")
+	wire(off, "out", o2, "in")
+	tick(2)
+	check(o1.value == true and o2.value == false, "ON reads 1, OFF reads 0")
+	var lv := Nets.levels(wires.connections)
+	check(lv[Nets.key(on, "out")] == true, "ON drives 1 on its wire")
+
+func test_transistor_conducts_by_gate() -> void:
+	var on := mk("on")
+	var g := mk("source")
+	var n := mk("ntrans")
+	var p := mk("ptrans")
+	var o := mk("output")
+	var o2 := mk("output")
+	wire(on, "out", n, "a")
+	wire(n, "b", o, "in")
+	wire(g, "out", n, "g")
+	wire(on, "out", p, "a")
+	wire(p, "b", o2, "in")
+	wire(g, "out", p, "g")
+	tick(3)
+	check(o.value == false and o2.value == true, "gate 0: N open (floats at 0), P conducts")
+	g.value = true
+	tick(3)
+	check(o.value == true, "gate 1: N conducts and passes the 1")
+	check(o2.value == true, "gate 1: P opens, its wire floats and keeps the 1")
+	g.value = false
+	tick(3)
+	check(o.value == true, "N opens again: the floating wire keeps its last value")
+	check(n.value == false and p.value == true, "N is open, P is conducting")
+
+func test_transistor_delay_is_one_tick() -> void:
+	var on := mk("on")
+	var g := mk("source")
+	var n := mk("ntrans")
+	var o := mk("output")
+	wire(on, "out", n, "a")
+	wire(n, "b", o, "in")
+	wire(g, "out", n, "g")
+	tick(2)
+	g.value = true
+	wires.update_instant()
+	check(n.value == false, "gate just changed: the switch has not reacted yet")
+	tick()
+	check(n.value == true and o.value == true, "one tick later it conducts")
+
+func test_shorting_on_to_off_is_a_clash() -> void:
+	var on := mk("on")
+	var off := mk("off")
+	var g := mk("source")
+	var n := mk("ntrans")
+	var o := mk("output")
+	var j := mk("junction")
+	wire(on, "out", j, "io")
+	wire(j, "io", n, "a")
+	wire(n, "b", off, "out")
+	wire(j, "io", o, "in")
+	wire(g, "out", n, "g")
+	tick(2)
+	check(wires._conflicts.is_empty() and o.value == true, "switch open: ON drives the wire")
+	g.value = true
+	tick(2)
+	check(not wires._conflicts.is_empty(), "switch closed between ON and OFF: a short, drawn red")
+	check(o.value == false, "a short reads 0")
+
+func test_cmos_nand_truth_table() -> void:
+	var a := mk("source", "A")
+	var b := mk("source", "B")
+	var o := mk("output", "Q")
+	_cmos_nand(a, b, o, "in")
+	for av in [false, true]:
+		for bv in [false, true]:
+			a.value = av
+			b.value = bv
+			tick(6)
+			check(o.value == (not (av and bv)), "CMOS NAND(%s,%s) = %s" % [av, bv, o.value])
+			check(wires._conflicts.is_empty(), "no short for %s,%s" % [av, bv])
+
+func test_cmos_nand_saved_as_component() -> void:
+	var a := mk("source", "A")
+	var b := mk("source", "B")
+	var o := mk("output", "Q")
+	_cmos_nand(a, b, o, "in")
+	check(Lib.validate(get_nodes_in_group("components"), "CN") == "", "transistor circuit validates")
+	Lib.defs["CN"] = Lib.serialize(get_nodes_in_group("components"), wires.connections)
+	for n in get_nodes_in_group("components"):
+		n.free()
+	wires.connections = []
+	var s1 := mk("source")
+	var s2 := mk("source")
+	var u := mk("custom:CN")
+	var q := mk("output")
+	wire(s1, "out", u, "i_A")
+	wire(s2, "out", u, "i_B")
+	wire(u, "o_Q", q, "in")
+	for av in [false, true]:
+		for bv in [false, true]:
+			s1.value = av
+			s2.value = bv
+			tick(6)
+			check(q.value == (not (av and bv)), "saved CMOS NAND(%s,%s) = %s" % [av, bv, q.value])
+	# and it works as a building block: two of them make an AND
+	wires.connections = []
+	for n in get_nodes_in_group("components"):
+		n.free()
+	var x := mk("source")
+	var y := mk("source")
+	var n1 := mk("custom:CN")
+	var n2 := mk("custom:CN")
+	var r := mk("output")
+	wire(x, "out", n1, "i_A")
+	wire(y, "out", n1, "i_B")
+	wire(n1, "o_Q", n2, "i_A")
+	wire(n1, "o_Q", n2, "i_B")
+	wire(n2, "o_Q", r, "in")
+	for av in [false, true]:
+		for bv in [false, true]:
+			x.value = av
+			y.value = bv
+			tick(8)
+			check(r.value == (av and bv), "NAND+NAND = AND(%s,%s)" % [av, bv])
+
+func test_transistor_clipboard_roundtrip() -> void:
+	var t := mk("ptrans", "T1")
+	var o := mk("on")
+	wire(o, "out", t, "a")
+	var clip := {"items": [], "wires": []}
+	for c in [o, t]:
+		clip.items.append({"type": c.type_id, "name": c.label_name, "rot": 0, "value": false, "pos": c.position})
+	clip.wires.append({"a": 0, "fp": "out", "b": 1, "tp": "a", "mx": null})
+	var text := Lib.clip_to_text(clip)
+	var back := Lib.clip_from_text(text)
+	check(back.err == "" or not back.has("err"), "clipboard accepts the new parts (%s)" % [back.get("err", "")])

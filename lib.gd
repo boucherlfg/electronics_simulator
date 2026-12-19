@@ -11,6 +11,8 @@ const HexSourceScript := preload("res://hexsource.gd")
 const HexOutputScript := preload("res://hexoutput.gd")
 const Hex2BinScript := preload("res://hex2bin.gd")
 const Bin2HexScript := preload("res://bin2hex.gd")
+const RailScript := preload("res://rail.gd")
+const TransistorScript := preload("res://transistor.gd")
 const Log := preload("res://log.gd")
 static var save_path := "user://components.json"   # overridable for tests
 
@@ -28,6 +30,8 @@ static func make(type: String) -> Node2D:
 		"hexoutput": n = HexOutputScript.new()
 		"hex2bin": n = Hex2BinScript.new()
 		"bin2hex": n = Bin2HexScript.new()
+		"on", "off": n = RailScript.new()
+		"ntrans", "ptrans": n = TransistorScript.new()
 		_:
 			if type.begins_with("custom:") and defs.has(type.substr(7)):
 				n = CustomScript.new()
@@ -57,6 +61,8 @@ static func prefix(type: String) -> String:
 		"hexsource": return "HS"
 		"hexoutput": return "HO"
 		"hex2bin", "bin2hex": return "C"
+		"on", "off": return "R"
+		"ntrans", "ptrans": return "T"
 	return "U"
 
 static func load_defs() -> void:
@@ -227,7 +233,7 @@ static func tree(names: Array) -> Array:
 const CLIP_APP := "electronics_simulator"
 const CLIP_MAX_CHARS := 2000000
 const CLIP_MAX_PARTS := 5000
-const BUILTIN_TYPES := ["source", "output", "nand", "junction", "note", "hexsource", "hexoutput", "hex2bin", "bin2hex"]
+const BUILTIN_TYPES := ["source", "output", "nand", "junction", "note", "hexsource", "hexoutput", "hex2bin", "bin2hex", "on", "off", "ntrans", "ptrans"]
 
 static func _collect_used(def_name: String, used: Dictionary) -> void:
 	if used.has(def_name) or not defs.has(def_name):
@@ -374,6 +380,8 @@ static func pins_of_type(type: String) -> Dictionary:
 		"output", "hexoutput": return {"in": ["in"], "out": [], "any": []}
 		"hex2bin": return {"in": ["in"], "out": ["b0", "b1", "b2", "b3"], "any": []}
 		"bin2hex": return {"in": ["b0", "b1", "b2", "b3"], "out": ["out"], "any": []}
+		"on", "off": return {"in": [], "out": ["out"], "any": []}
+		"ntrans", "ptrans": return {"in": ["g"], "out": [], "any": ["a", "b"]}
 		"nand": return {"in": ["a", "b"], "out": ["out"], "any": []}
 		"junction": return {"in": [], "out": [], "any": ["io"]}
 		"note": return {"in": [], "out": [], "any": []}

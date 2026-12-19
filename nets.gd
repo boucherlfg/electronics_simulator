@@ -57,6 +57,21 @@ static func analyze(conns: Array, prev := {}) -> Dictionary:
 		var rb := _find(parent, key(c.to, c.tp))
 		if ra != rb:
 			parent[ra] = rb
+	# a conducting transistor joins the nets on its two terminals
+	var seen := {}
+	for c in conns:
+		for comp in [c.from, c.to]:
+			if seen.has(comp):
+				continue
+			seen[comp] = true
+			if comp.has_method("conducts") and comp.conducts():
+				var ka := key(comp, "a")
+				var kb := key(comp, "b")
+				if parent.has(ka) and parent.has(kb):
+					var ra := _find(parent, ka)
+					var rb := _find(parent, kb)
+					if ra != rb:
+						parent[ra] = rb
 	var net_level := {}
 	var net_clash := {}
 	for k in drivers:
@@ -71,8 +86,8 @@ static func analyze(conns: Array, prev := {}) -> Dictionary:
 	if not prev.is_empty():
 		for k in parent:
 			var r := _find(parent, k)
-			if not net_level.has(r) and not held.has(r) and prev.has(k):
-				held[r] = prev[k]
+			if not net_level.has(r) and prev.has(k):
+				held[r] = merge(held[r], prev[k]) if held.has(r) else prev[k]
 	var net_bits := {}
 	for k in pbits:
 		if pbits[k] > 0:

@@ -79,6 +79,8 @@ func _build_palette() -> void:
 	panel.add_child(_palette_box)
 	_build_io_folder()
 	_add_palette_button("NAND gate", "nand")
+	_add_palette_button("N-transistor", "ntrans", "A switch: joins its top and bottom pins while the gate is 1 (one tick after it changes). Drag out onto the grid to place it")
+	_add_palette_button("P-transistor", "ptrans", "A switch: joins its top and bottom pins while the gate is 0 (one tick after it changes). Drag out onto the grid to place it")
 	_add_palette_button("Note", "note")
 	_wire_btn = Button.new()
 	_wire_btn.text = "Wire (click to toggle)"
@@ -286,6 +288,8 @@ func _build_io_folder() -> void:
 	_add_palette_button("Output pin", "output", "A 1-bit output lamp. Drag out onto the grid to place it", inner)
 	_add_palette_button("Hex input", "hexsource", "A hex input (4 bits on one wire): click it to count 0 to F. Drag out onto the grid to place it", inner)
 	_add_palette_button("Hex output", "hexoutput", "A hex output: shows the digit 0 to F on a hex wire. Drag out onto the grid to place it", inner)
+	_add_palette_button("ON (1)", "on", "A power rail that always drives 1. Wire it to a transistor to pull a wire high. Drag out onto the grid to place it", inner)
+	_add_palette_button("OFF (0)", "off", "A ground rail that always drives 0. Wire it to a transistor to pull a wire low. Drag out onto the grid to place it", inner)
 	_add_palette_button("Hex to Binary", "hex2bin", "1 hex input (4 bits on one wire) -> 4 one-bit outputs (b0 = least significant). Drag out onto the grid to place it", inner)
 	_add_palette_button("Binary to Hex", "bin2hex", "4 one-bit inputs (b0 = least significant) -> 1 hex output (4 bits on one wire). Drag out onto the grid to place it", inner)
 	header.text = "IO  >"
