@@ -1091,6 +1091,9 @@ func _end_wire(wp: Vector2) -> void:
 			err = _wires.connect_pins(start, {"comp": j, "pin": "io"})
 	if err != "":
 		_toast(err)
+	elif _wires.warning != "":
+		_toast(_wires.warning, Color(1, 0.8, 0.3))
+		_wires.warning = ""
 	# tidy up after a wire that was started from nothing or from a wire and went nowhere
 	var origin := _wire_origin_junction
 	_wire_origin_junction = null

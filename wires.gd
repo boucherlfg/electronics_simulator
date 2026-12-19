@@ -4,6 +4,7 @@ extends Node2D
 ## (see nets.gd): connected pins form a net whose level comes from the one output on it.
 
 const Nets := preload("res://nets.gd")
+const Log := preload("res://log.gd")
 
 const CELL := 20.0
 const HOVER_DIST := 10.0
@@ -19,6 +20,9 @@ var rate := 4.0   # ticks per second
 var _accum := 0.0
 var _levels := {}   # net levels from the last update, for drawing
 var _bits := {}     # pin key -> signal width of its net, for drawing
+var _conflicts := {}   # pin key -> true on a net whose outputs disagree, drawn red
+var _had_conflict := false
+var warning := ""   # set by connect_pins when the new wire put a second output on a net
 
 func _snap(v: float) -> float:
 	return roundf(v / CELL) * CELL
@@ -37,6 +41,7 @@ func connect_pins(a: Dictionary, b: Dictionary) -> String:
 	var why := Nets.problem(connections, a, b)
 	if why != "":
 		return why
+	warning = "Two outputs now drive the same wire. It turns red while they disagree." if Nets.conflict(connections, a, b) else ""
 	# which end the wire is drawn from is cosmetic (it only affects routing): outputs first
 	var first: Dictionary = a
 	var second: Dictionary = b
@@ -46,11 +51,11 @@ func connect_pins(a: Dictionary, b: Dictionary) -> String:
 	connections.append({"from": first.comp, "fp": first.pin, "to": second.comp, "tp": second.pin})
 	return ""
 
-## Would a wire from this pin onto the given wire put two outputs on one net?
+## Would a wire from this pin onto the given wire be refused (hex vs 1 bit)?
 func conflicts_with_wire(start: Dictionary, wire: Dictionary) -> bool:
 	return wire_problem(start, wire) != ""
 
-## Why a wire from this pin can't attach to that wire (hex vs 1 bit, or two outputs), or "".
+## Why a wire from this pin can't attach to that wire (hex vs 1 bit), or "".
 func wire_problem(start: Dictionary, wire: Dictionary) -> String:
 	return Nets.problem(connections, start, {"comp": wire.from, "pin": wire.fp})
 
@@ -144,7 +149,7 @@ func delete_selected() -> void:
 ## the levels from the previous tick, then all of them switch together.
 func step() -> void:
 	tick += 1
-	var lv := Nets.levels(connections)
+	var lv := Nets.levels(connections, _levels)
 	var snapshot := {}
 	for comp in get_tree().get_nodes_in_group("components"):
 		if comp.ticked:
@@ -167,9 +172,13 @@ func reset_sim() -> void:
 func update_instant() -> void:
 	# Converters feed each other with no delay, so repeat until nothing moves (a few passes at most).
 	for _pass in 6:
-		var info := Nets.analyze(connections)
+		var info := Nets.analyze(connections, _levels)
 		_levels = info.levels
 		_bits = info.bits
+		_conflicts = info.conflicts
+		if not _conflicts.is_empty() and not _had_conflict:
+			Log.warn("Two outputs drive the same wire and disagree: the wire is shown in red and reads 0.")
+		_had_conflict = not _conflicts.is_empty()
 		var moved := false
 		for comp in get_tree().get_nodes_in_group("components"):
 			if comp.ticked:
@@ -212,6 +221,8 @@ func _draw() -> void:
 			col = Color(0.75, 0.55, 1.0) if hex else Color(0.25, 0.85, 0.4)
 		elif hex:
 			col = Color(0.45, 0.4, 0.6)
+		if _conflicts.has(k):
+			col = Color(1.0, 0.25, 0.25)
 		if selected.has(c):
 			draw_polyline(_wire_points(c), Color(1.0, 0.9, 0.3, 0.5), 6.0)
 		draw_polyline(_wire_points(c), col, 3.0 if hex else 2.0)

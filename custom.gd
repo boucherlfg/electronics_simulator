@@ -302,14 +302,18 @@ func _net_levels() -> Array:
 	lv.resize(_n_nets)
 	for i in _n_nets:
 		var level = false
+		var first := true
+		var clash := false
 		for d in _drivers[i]:
 			var o = d[0].out_value(d[1])
-			if typeof(o) == TYPE_BOOL:
-				if o:
-					level = true
-					break
-			else:
-				level = int(level) | int(o)
+			if first:
+				level = o
+				first = false
+			elif Nets.differs(level, o):
+				clash = true
+				break
+		if clash:   # outputs that disagree: the net reads 0
+			level = 0 if typeof(level) == TYPE_INT else false
 		lv[i] = level
 	return lv
 

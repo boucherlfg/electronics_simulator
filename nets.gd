@@ -31,11 +31,15 @@ static func pin_bits(comp: Node, pin: String) -> int:
 	return int(comp.pins()[pin].get("bits", 1))
 
 ## Level of every pin that has a wire on it: key(comp, pin) -> level.
-static func levels(conns: Array) -> Dictionary:
-	return analyze(conns).levels
+static func levels(conns: Array, prev := {}) -> Dictionary:
+	return analyze(conns, prev).levels
 
-## {levels: key -> level, bits: key -> 1 or 4 (0 if the net has only junctions)} for every wired pin.
-static func analyze(conns: Array) -> Dictionary:
+## For every wired pin: {levels: key -> level, bits: key -> 1 or 4 (0 if the net has only junctions),
+## conflicts: key -> true on a net whose outputs disagree}.
+## Several outputs may share a net. If they all agree, that is its level. If they disagree it is a
+## clash: the net reads 0 and is flagged so it can be drawn red. A net nobody drives keeps the level
+## it had last time (`prev`: the levels this function returned before), starting at 0.
+static func analyze(conns: Array, prev := {}) -> Dictionary:
 	var parent := {}
 	var pbits := {}
 	var drivers := {}   # pin key -> level of an output pin
@@ -54,20 +58,35 @@ static func analyze(conns: Array) -> Dictionary:
 		if ra != rb:
 			parent[ra] = rb
 	var net_level := {}
+	var net_clash := {}
 	for k in drivers:
 		var r := _find(parent, k)
-		net_level[r] = merge(net_level.get(r, false), drivers[k])
+		if not net_level.has(r):
+			net_level[r] = drivers[k]
+		elif differs(net_level[r], drivers[k]):
+			net_clash[r] = true
+	for r in net_clash:
+		net_level[r] = 0 if typeof(net_level[r]) == TYPE_INT else false
+	var held := {}   # undriven net -> the level it had last time
+	if not prev.is_empty():
+		for k in parent:
+			var r := _find(parent, k)
+			if not net_level.has(r) and not held.has(r) and prev.has(k):
+				held[r] = prev[k]
 	var net_bits := {}
 	for k in pbits:
 		if pbits[k] > 0:
 			net_bits[_find(parent, k)] = pbits[k]
 	var out := {}
 	var bits := {}
+	var conflicts := {}
 	for k in parent:
 		var r := _find(parent, k)
-		out[k] = net_level.get(r, false)
+		out[k] = net_level[r] if net_level.has(r) else held.get(r, false)
 		bits[k] = net_bits.get(r, 0)
-	return {"levels": out, "bits": bits}
+		if net_clash.has(r):
+			conflicts[k] = true
+	return {"levels": out, "bits": bits, "conflicts": conflicts}
 
 ## Input levels of one component (pin name -> level) from a levels() result.
 static func inputs_of(comp: Node, lv: Dictionary) -> Dictionary:
@@ -132,10 +151,9 @@ static func bits_conflict(conns: Array, a: Dictionary, b: Dictionary) -> bool:
 	var bb := net_bits(conns, b.comp, b.pin)
 	return ba > 0 and bb > 0 and ba != bb
 
-## Why joining two pins is refused, or "".
+## Why joining two pins is refused, or "". (Two outputs on one net is allowed: it only turns the wire red
+## while they disagree.)
 static func problem(conns: Array, a: Dictionary, b: Dictionary) -> String:
 	if bits_conflict(conns, a, b):
 		return "Can't connect a hex pin (4 bits) to a 1-bit pin. Use a Hex/Binary converter."
-	if conflict(conns, a, b):
-		return "Can't connect: two outputs would drive the same wire."
 	return ""

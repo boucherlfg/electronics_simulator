@@ -199,14 +199,27 @@ func test_reset_sim_clears_gates() -> void:
 
 # ---------- wiring rules ----------
 
-func test_input_refuses_a_second_driver() -> void:
+func test_second_driver_is_allowed_and_flags_a_clash() -> void:
 	var s1 := mk("source")
 	var s2 := mk("source")
 	var o := mk("output")
 	wire(s1, "out", o, "in")
 	var err: String = wires.connect_pins({"comp": s2, "pin": "out"}, {"comp": o, "pin": "in"})
-	check(err != "", "a message explains the refusal: '%s'" % err)
-	check(wires.connections.size() == 1 and wires.connections[0].from == s1, "the existing wire is kept, not silently replaced")
+	check(err == "", "a second output on a net is allowed (%s)" % err)
+	check(wires.warning != "", "and a warning says two outputs now share the wire")
+	check(wires.connections.size() == 2, "both wires exist")
+	s1.value = true
+	s2.value = true
+	wires.update_instant()
+	check(wires._conflicts.is_empty(), "outputs that agree: no clash")
+	s2.value = false
+	wires.update_instant()
+	check(not wires._conflicts.is_empty(), "outputs that disagree: the net is flagged (drawn red)")
+	tick()
+	check(o.value == false, "a clash reads 0")
+	s2.value = true
+	wires.update_instant()
+	check(wires._conflicts.is_empty(), "agreeing again clears the clash")
 
 func test_output_can_fan_out() -> void:
 	var s := mk("source")
@@ -219,12 +232,8 @@ func test_output_can_fan_out() -> void:
 func test_invalid_connections_rejected() -> void:
 	var s1 := mk("source")
 	var s2 := mk("source")
-	check(wires.connect_pins({"comp": s1, "pin": "out"}, {"comp": s2, "pin": "out"}) != "", "output to output is refused: two drivers")
-	check(wires.connections.is_empty(), "nothing added")
-	var j := mk("junction")
-	wire(s1, "out", j, "io")
-	check(wires.connect_pins({"comp": s2, "pin": "out"}, {"comp": j, "pin": "io"}) != "", "a second output onto a driven net is refused")
-	check(wires.connections.size() == 1, "and nothing was added")
+	check(wires.connect_pins({"comp": s1, "pin": "out"}, {"comp": s2, "pin": "out"}) == "", "output to output is allowed (a clash shows red)")
+	check(wires.connections.size() == 1, "and it was added")
 	var g := mk("nand")
 	check(wires.connect_pins({"comp": g, "pin": "out"}, {"comp": g, "pin": "a"}) != "", "a part cannot be wired to itself")
 
@@ -1054,15 +1063,12 @@ func test_junction_connection_rules() -> void:
 	wire(s, "out", j, "io")
 	var s2 := mk("source")
 	wire(s2, "out", j, "io")
-	check(wires.connections.size() == 1 and wires.connections[0].from == s, "a net accepts only one output")
+	check(wires.connections.size() == 2, "a net may have several outputs")
 	wires.connections = []
 	var j2 := mk("junction")
 	wire(j, "io", j2, "io")
 	check(wires.connections.size() == 1 and wires.connections[0].from == j and wires.connections[0].to == j2, "junction -> junction runs the way it was drawn")
 	wires.connections = []
-	var s3 := mk("source")
-	wire(s, "out", s3, "out")
-	check(wires.connections.is_empty(), "output -> output is still rejected")
 	wire(j, "io", j, "io")
 	check(wires.connections.is_empty(), "a junction cannot connect to itself")
 
@@ -1378,7 +1384,7 @@ func test_loose_branches_pick_up_the_driver_when_joined() -> void:
 	wires.update_instant()
 	check(o.value == true, "the chain is driven once the source is attached anywhere on it")
 
-func test_two_drivers_on_one_net_are_refused_even_far_apart() -> void:
+func test_two_drivers_on_one_net_far_apart_are_allowed() -> void:
 	var s1 := mk("source")
 	var s2 := mk("source")
 	var a := mk("junction")
@@ -1388,8 +1394,8 @@ func test_two_drivers_on_one_net_are_refused_even_far_apart() -> void:
 	wire(a, "io", b, "io")
 	wire(s2, "out", c, "io")
 	var err: String = wires.connect_pins({"comp": b, "pin": "io"}, {"comp": c, "pin": "io"})
-	check(err != "", "joining two driven nets is refused: '%s'" % err)
-	check(wires.connections.size() == 3, "nothing added")
+	check(err == "" and wires.warning != "", "joining two driven nets is allowed, with a warning ('%s')" % err)
+	check(wires.connections.size() == 4, "the wire was added")
 
 func test_redundant_wire_inside_one_net_is_allowed() -> void:
 	var s := mk("source")
@@ -1464,27 +1470,27 @@ func test_net_wiring_inside_saved_component() -> void:
 	tick(2)
 	check(a.value and b.value, "a net built in any direction works inside a saved component")
 
-func test_attach_conflicting_driver_to_wire_is_refused_without_side_effects() -> void:
+func test_attach_second_driver_to_wire_connects_and_warns() -> void:
 	var t := _wire_scene()
 	var main: Node2D = t.main
 	var s2 := Lib.make("source"); s2.label_name = "S2"; s2.position = Vector2(300, 300)
 	main.add_child(s2)
 	main._wires.preview = {"comp": s2, "pin": "out"}
 	main._end_wire(Vector2(300, 100))   # onto the wire that already has a source
-	check(_junctions(main).is_empty(), "no junction was inserted")
-	check(main._wires.connections.size() == 1 and main._wires.connections[0].from == t.s, "the original wire is untouched")
+	check(_junctions(main).size() == 1, "a junction was inserted on the wire")
+	check(main._wires.connections.size() == 3, "the wire was split in two and the new one attached")
 	check(main._wires.preview.is_empty(), "wire drawing ended")
 	main.free()
 
-func test_refused_end_on_port_leaves_origin_clean() -> void:
+func test_end_on_a_second_output_connects() -> void:
 	var t := _free_wire_main()
 	var main: Node2D = t.main
 	var s2 := Lib.make("source"); s2.label_name = "S2"; s2.position = Vector2(100, 300)
 	main.add_child(s2)
 	main._wires.connect_pins({"comp": t.s, "pin": "out"}, {"comp": t.o, "pin": "in"})
 	main._start_free_wire(Vector2(300, 100))        # start from the middle of the wire
-	main._end_wire(s2.pin_global("out"))            # try to end on a second output
-	check(_junctions(main).is_empty() and main._wires.connections.size() == 1, "refused: the wire is whole again")
+	main._end_wire(s2.pin_global("out"))            # end on a second output
+	check(_junctions(main).size() == 1 and main._wires.connections.size() == 3, "connected through a junction on the split wire")
 	main.free()
 
 func test_undo_restores_net_wires() -> void:
@@ -1716,7 +1722,7 @@ func test_wire_hover_hint() -> void:
 	var s2 := Lib.make("source"); s2.label_name = "B"; s2.position = Vector2(100, 300)
 	main.add_child(s2)
 	main._wires.preview = {"comp": s2, "pin": "out"}
-	check(main._wire_hint(Vector2(300, 100)).bad, "conflicting driver is flagged")
+	check(not main._wire_hint(Vector2(300, 100)).bad, "a second driver is no longer flagged as bad")
 	main.free()
 
 func test_rename_circuit_updates_palette_instances_and_undo() -> void:
@@ -2627,3 +2633,70 @@ func test_console_open_locks_the_wheel_zoom() -> void:
 	wheel.call()
 	check(cam.zoom.x > z0, "wheel zooms again once both are closed")
 	main.free()
+
+
+# ---------- several drivers, floating wires ----------
+
+func test_floating_wire_keeps_its_last_level() -> void:
+	var s := mk("source")
+	var j := mk("junction")
+	var o := mk("output")
+	wire(s, "out", j, "io")
+	wire(j, "io", o, "in")
+	s.value = true
+	tick()
+	tick()
+	check(o.value == true, "driven high")
+	# take the driver away: the wire is now floating
+	wires.connections = wires.connections.filter(func(c): return c.from != s and c.to != s)
+	tick()
+	tick()
+	check(o.value == true, "a floating wire keeps the level it had")
+	s.value = false   # the removed source no longer matters
+	tick()
+	check(o.value == true, "and nothing else changes it")
+
+func test_floating_wire_starts_at_zero() -> void:
+	var j := mk("junction")
+	var o := mk("output")
+	wire(j, "io", o, "in")
+	tick()
+	check(o.value == false, "an undriven wire reads 0 at first")
+
+func test_hex_clash_reads_zero_and_is_flagged() -> void:
+	var a := mk("hexsource")
+	var b := mk("hexsource")
+	var o := mk("hexoutput")
+	wire(a, "out", o, "in")
+	var err: String = wires.connect_pins({"comp": b, "pin": "out"}, {"comp": o, "pin": "in"})
+	check(err == "" and wires.warning != "", "two hex outputs may share a wire")
+	a.value = 5
+	b.value = 5
+	tick()
+	check(o.value == 5 and wires._conflicts.is_empty(), "agreeing hex drivers: fine")
+	b.value = 9
+	tick()
+	check(o.value == 0 and not wires._conflicts.is_empty(), "disagreeing hex drivers read 0 and are flagged")
+
+func test_clash_inside_a_saved_circuit_reads_zero() -> void:
+	# two sources wired to one output inside a saved circuit: when they disagree the output reads 0
+	Lib.defs["CLASH"] = {
+		"parts": [
+			{"id": "a", "type": "source", "name": "A", "pos": [0, 0], "rot": 0},
+			{"id": "b", "type": "source", "name": "B", "pos": [0, 60], "rot": 0},
+			{"id": "q", "type": "output", "name": "Q", "pos": [200, 0], "rot": 0}],
+		"wires": [["a", "out", "q", "in"], ["b", "out", "q", "in"]]}
+	var sa := mk("source", "A")
+	var sb := mk("source", "B")
+	var u := mk("custom:CLASH")
+	var o := mk("output", "Q")
+	wire(sa, "out", u, "i_A")
+	wire(sb, "out", u, "i_B")
+	wire(u, "o_Q", o, "in")
+	set_src(sa, true)
+	set_src(sb, true)
+	tick(3)
+	check(o.value == true, "agree: 1")
+	set_src(sb, false)
+	tick(3)
+	check(o.value == false, "disagree: reads 0")

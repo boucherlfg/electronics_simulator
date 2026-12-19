@@ -73,7 +73,7 @@ static func _parts() -> String:
 
 static func _wires() -> String:
 	return TITLE % "How wires work" + "\n" \
-		+ "Wires have no direction. Everything joined by wires and junctions is one [b]net[/b], and its level is set by the one output on it. Joining two outputs is refused. A net with no output reads 0.\n" \
+		+ "Wires have no direction. Everything joined by wires and junctions is one [b]net[/b], and its level is whatever the outputs on it drive. Several outputs may share a net: if they agree that is the level, and if they disagree the wire turns [color=#ff5a5a]red[/color] and reads 0 (a short). A net that nothing drives keeps the level it had last (0 at the start).\n" \
 		+ h("Drawing") \
 		+ "• Drag from a pin to another pin.\n" \
 		+ "• Release on [b]empty space[/b] to end the wire in a junction; release on [b]another wire[/b] to attach to it (the wire is split by a junction).\n" \
