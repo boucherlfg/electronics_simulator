@@ -2870,6 +2870,23 @@ func test_transistor_clipboard_roundtrip() -> void:
 
 # ---------- the NAND gate is a saved transistor circuit ----------
 
+## A transistor NAND of the kind a player would save as GATES/NAND (ports A, B, Q).
+func _install_test_nand() -> void:
+	Lib.defs["GATES/NAND"] = {"parts": [
+		{"id": "a", "type": "source", "name": "A", "pos": [-200, -40], "rot": 0},
+		{"id": "b", "type": "source", "name": "B", "pos": [-200, 100], "rot": 0},
+		{"id": "on", "type": "on", "name": "", "pos": [0, -200], "rot": 0},
+		{"id": "p1", "type": "ptrans", "name": "", "pos": [-40, -120], "rot": 0},
+		{"id": "p2", "type": "ptrans", "name": "", "pos": [40, -120], "rot": 0},
+		{"id": "j", "type": "junction", "name": "", "pos": [0, -40], "rot": 0},
+		{"id": "n1", "type": "ntrans", "name": "", "pos": [0, 20], "rot": 0},
+		{"id": "n2", "type": "ntrans", "name": "", "pos": [0, 100], "rot": 0},
+		{"id": "off", "type": "off", "name": "", "pos": [0, 180], "rot": 0},
+		{"id": "q", "type": "output", "name": "Q", "pos": [160, -40], "rot": 0}],
+		"wires": [["on", "out", "p1", "a"], ["on", "out", "p2", "a"], ["p1", "b", "j", "io"], ["p2", "b", "j", "io"],
+		["j", "io", "n1", "a"], ["n1", "b", "n2", "a"], ["n2", "b", "off", "out"], ["j", "io", "q", "in"],
+		["a", "out", "p1", "g"], ["a", "out", "n1", "g"], ["b", "out", "p2", "g"], ["b", "out", "n2", "g"]]}
+
 func _with_real_nand(f: Callable) -> void:
 	var saved: Dictionary = Lib.extra_scripts.duplicate()
 	Lib.extra_scripts.erase("nand")
@@ -2878,8 +2895,7 @@ func _with_real_nand(f: Callable) -> void:
 
 func test_real_nand_truth_table_and_memo() -> void:
 	_with_real_nand(func():
-		Lib.ensure_nand()
-		check(Lib.defs.has("GATES/NAND"), "the library has GATES/NAND")
+		_install_test_nand()
 		var a := mk("source")
 		var b := mk("source")
 		var g := mk("custom:GATES/NAND")
@@ -2898,7 +2914,7 @@ func test_real_nand_truth_table_and_memo() -> void:
 
 func test_real_nand_latch_holds() -> void:
 	_with_real_nand(func():
-		Lib.ensure_nand()
+		_install_test_nand()
 		var s := mk("source")   # active-low set / reset
 		var r := mk("source")
 		s.value = true
@@ -2931,8 +2947,8 @@ func test_legacy_nand_parts_are_migrated() -> void:
 			{"id": "1", "type": "nand", "name": "N", "pos": [100, 0], "rot": 0},
 			{"id": "2", "type": "output", "name": "Q", "pos": [200, 0], "rot": 0}],
 			"wires": [["0", "out", "1", "a"], ["0", "out", "1", "b"], ["1", "out", "2", "in"]]}
+		_install_test_nand()
 		check(Lib.migrate_all() == 1, "one NAND converted")
-		Lib.ensure_nand()
 		check(Lib.defs["OLD"].parts[1].type == "custom:GATES/NAND", "part type now points at GATES/NAND")
 		check(Lib.defs["OLD"].wires[0][3] == "i_A" and Lib.defs["OLD"].wires[1][3] == "i_B" and Lib.defs["OLD"].wires[2][1] == "o_Q", "pin names follow")
 		check(Lib.validate_defs_ok("OLD"), "the migrated circuit still resolves")
@@ -2954,10 +2970,19 @@ func test_legacy_nand_in_clipboard_text_is_migrated() -> void:
 				{"type": "nand", "name": "N", "rot": 0, "value": false, "pos": [100, 0]}],
 			"wires": [{"a": 0, "fp": "out", "b": 1, "tp": "a", "mx": null}, {"a": 1, "fp": "out", "b": 0, "tp": "x", "mx": null}],
 			"defs": {}})
+		_install_test_nand()
 		var back := Lib.clip_from_text(text)
 		check(back.err == "", "accepted (%s)" % back.err)
 		check(back.clip.items[1].type == "custom:GATES/NAND", "NAND item points at GATES/NAND")
 		check(back.clip.wires[0].tp == "i_A" and back.clip.wires[1].fp == "o_Q", "wire pin names follow")
-		check(back.defs.has("GATES/NAND"), "the clip carries the definition")
 		var res := Lib.merge_defs(back.defs)
 		check(res.err == "", "and it merges"))
+
+func test_nothing_is_added_to_the_library_automatically() -> void:
+	_with_real_nand(func():
+		Lib.load_defs()
+		check(Lib.defs.is_empty(), "an empty library stays empty")
+		Lib.defs["OLD"] = {"parts": [{"id": "1", "type": "nand", "name": "N", "pos": [0, 0], "rot": 0}], "wires": []}
+		check(Lib.migrate_all() == 0 and Lib.defs["OLD"].parts[0].type == "nand", "without a GATES/NAND of your own, old NAND parts are left as they are")
+		_install_test_nand()
+		check(Lib.migrate_all() == 1 and Lib.defs["OLD"].parts[0].type == "custom:GATES/NAND", "once you save a GATES/NAND they adopt it"))

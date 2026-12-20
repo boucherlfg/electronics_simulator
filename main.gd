@@ -1442,6 +1442,7 @@ func _save_component(raw_name: String) -> String:
 	var existed := Lib.defs.has(def_name)
 	var diff := Lib.port_diff(def_name, comps) if existed else {"removed": [], "added": []}
 	Lib.defs[def_name] = Lib.serialize(comps, _wires.connections)
+	Lib.migrate_all()   # a GATES/NAND just saved adopts old circuits that used the built-in gate
 	# if a port was renamed, point the wires of other circuits at its new name where that is unambiguous
 	var repaired := Lib.repair_all() if existed else 0
 	Lib.save_defs()

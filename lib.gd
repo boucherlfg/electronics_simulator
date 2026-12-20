@@ -76,47 +76,25 @@ static func load_defs() -> void:
 			changed = repair_all() > 0 or changed
 			if changed:
 				save_defs()
-	ensure_nand()
 
-# ---------- the NAND gate is a saved circuit made of transistors ----------
+# ---------- circuits saved while the simulator still had a built-in NAND ----------
 
 const NAND_NAME := "GATES/NAND"
 
-## The CMOS NAND: two P-transistors in parallel up to ON, two N-transistors in series down to OFF.
-static func nand_def() -> Dictionary:
-	var parts := [
-		{"id": "a", "type": "source", "name": "A", "pos": [-200, -40], "rot": 0},
-		{"id": "b", "type": "source", "name": "B", "pos": [-200, 100], "rot": 0},
-		{"id": "on", "type": "on", "name": "", "pos": [0, -200], "rot": 0},
-		{"id": "p1", "type": "ptrans", "name": "", "pos": [-40, -120], "rot": 0},
-		{"id": "p2", "type": "ptrans", "name": "", "pos": [40, -120], "rot": 0},
-		{"id": "j", "type": "junction", "name": "", "pos": [0, -40], "rot": 0},
-		{"id": "n1", "type": "ntrans", "name": "", "pos": [0, 20], "rot": 0},
-		{"id": "n2", "type": "ntrans", "name": "", "pos": [0, 100], "rot": 0},
-		{"id": "off", "type": "off", "name": "", "pos": [0, 180], "rot": 0},
-		{"id": "q", "type": "output", "name": "Q", "pos": [160, -40], "rot": 0}]
-	var wires := [["on", "out", "p1", "a"], ["on", "out", "p2", "a"], ["p1", "b", "j", "io"], ["p2", "b", "j", "io"],
-		["j", "io", "n1", "a"], ["n1", "b", "n2", "a"], ["n2", "b", "off", "out"], ["j", "io", "q", "in"],
-		["a", "out", "p1", "g"], ["a", "out", "n1", "g"], ["b", "out", "p2", "g"], ["b", "out", "n2", "g"]]
-	return {"parts": parts, "wires": wires}
+## True when the library has a circuit named GATES/NAND with the ports A, B and Q. Only then can the
+## old built-in NAND parts be pointed at it; nothing is ever added to the library automatically.
+static func _nand_ready() -> bool:
+	if extra_scripts.has("nand") or not defs.has(NAND_NAME):
+		return false
+	var ps := pins_of_type("custom:" + NAND_NAME)
+	return ps.in == ["i_A", "i_B"] and ps.out == ["o_Q"]
 
-## Makes sure the library has the transistor NAND (old circuits that used the built-in gate point at it).
-static func ensure_nand() -> void:
-	if extra_scripts.has("nand"):
-		return
-	if defs.has(NAND_NAME):
-		var ps := pins_of_type("custom:" + NAND_NAME)
-		if ps.in == ["i_A", "i_B"] and ps.out == ["o_Q"]:
-			return
-	defs[NAND_NAME] = nand_def()
-	save_defs()
-
-## Old circuits used a built-in "nand" part (pins a, b, out). Point them at GATES/NAND (i_A, i_B, o_Q).
+## The old built-in "nand" part had pins a, b, out; GATES/NAND has i_A, i_B, o_Q.
 const NAND_PINS := {"a": "i_A", "b": "i_B", "out": "o_Q"}
 
-## Converts the built-in NAND parts of one saved circuit. Returns how many were converted.
+## Converts the built-in NAND parts of one saved circuit (if the library has a GATES/NAND to point at). Returns how many were converted.
 static func migrate_def(d: Dictionary) -> int:
-	if extra_scripts.has("nand"):
+	if not _nand_ready():
 		return 0
 	var ids := {}
 	for p in d.parts:
@@ -398,7 +376,7 @@ static func clip_from_text(text: String) -> Dictionary:
 			return fail.call("malformed circuit")
 		items.append({"type": it.type, "name": it.name, "rot": int(it.get("rot", 0)), "value": _clip_value(it.get("value")),
 			"pos": Vector2(it.pos[0], it.pos[1])})
-	var legacy := not extra_scripts.has("nand")
+	var legacy := _nand_ready()
 	var was_nand := []   # items that were the old built-in NAND
 	for it in items:
 		was_nand.append(legacy and it.type == "nand")
@@ -424,8 +402,6 @@ static func clip_from_text(text: String) -> Dictionary:
 			return fail.call("malformed circuit")
 		in_defs[n] = raw_defs[n]
 		migrate_def(in_defs[n])
-	if not extra_scripts.has("nand") and items.any(func(it): return it.type == "custom:" + NAND_NAME):
-		in_defs[NAND_NAME] = nand_def()   # (an existing GATES/NAND in the library wins when merged)
 	return {"err": "", "clip": {"items": items, "wires": wires}, "defs": in_defs}
 
 ## Adds the circuits in `incoming` that are not in the library yet (existing names win).
@@ -433,7 +409,6 @@ static func clip_from_text(text: String) -> Dictionary:
 ## Returns {err, added}; on error nothing is added.
 static func merge_defs(incoming: Dictionary) -> Dictionary:
 	var added := []
-	ensure_nand()   # pasted circuits that used the old built-in NAND now refer to this one
 	for n in incoming:
 		if not defs.has(n):
 			defs[n] = incoming[n]

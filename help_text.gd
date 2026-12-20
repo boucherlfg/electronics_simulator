@@ -21,17 +21,17 @@ static func pages() -> Array:
 	return [["Start here", _start()], ["Controls", _controls()], ["Parts", _parts()], ["Wires", _wires()], ["Tips", _tips()]]
 
 static func _start() -> String:
-	return TITLE % "Build your first circuit" + "\nIn about two minutes you will build a NOT gate, test it, and save it as a reusable part.\n" \
-		+ step(1, "Place three parts") \
-		+ "Open the [b]IO[/b] folder (top left) and drag a [b]Input pin[/b] onto the grid. Drag an [b]Output pin[/b] next to it, and a [b]NAND[/b] (open the [b]GATES[/b] folder in the saved parts) in between.\n" \
+	return TITLE % "Build your first circuit" + "\nIn about two minutes you will build a NOT gate from two transistors, test it, and save it as a reusable part.\n" \
+		+ step(1, "Place the parts") \
+		+ "Open the [b]IO[/b] folder (top left) and drag out an [b]Input pin[/b], an [b]Output pin[/b], [b]ON[/b] and [b]OFF[/b]. Then drag a [b]P-transistor[/b] and an [b]N-transistor[/b] from the palette.\n" \
 		+ step(2, "Connect them") \
-		+ "Drag from a pin to another pin. Blue arrowheads are inputs, orange dots are outputs. Wire the source to [b]both[/b] NAND inputs (A and B), then the NAND output (Q) to the output pin.\n" \
+		+ "Drag from a pin to another pin. Blue arrowheads are inputs, orange dots are outputs or switch terminals. Wire ON to the top of the P-transistor, the bottom of the P-transistor to the top of the N-transistor, and the bottom of the N-transistor to OFF. Wire the Input pin to the [b]gate[/b] (left pin) of [b]both[/b] transistors. Drag from the wire between the transistors to the Output pin.\n" \
 		+ step(3, "Run it") \
-		+ "Click the source to flip it between 0 and 1. The output lamp turns on and off the other way round: you built a NOT gate, because NAND(a, a) = NOT a. A gate takes one tick to react (see Pause, Step and the speed slider at the bottom).\n" \
+		+ "Click the input to flip it between 0 and 1. The output lamp turns on and off the other way round: that is a NOT gate. A transistor takes one tick to react (see Pause, Step and the speed slider at the bottom).\n" \
 		+ step(4, "Save it as a part") \
-		+ "Select the three parts (drag a rectangle on empty space), press [b]Save as component[/b] and name it [b]gates/NOT[/b]. The slash makes a folder. Sources become the part's inputs and output pins become its outputs, named after their labels (click a name above a part to rename it).\n" \
+		+ "Select the parts (drag a rectangle on empty space), press [b]Save as component[/b] and name it [b]gates/NOT[/b]. The slash makes a folder. Inputs become the part's inputs and output pins become its outputs, named after their labels (click a name above a part to rename it).\n" \
 		+ step(5, "Reuse it") \
-		+ "Your part is now in the palette: drag [b]gates/NOT[/b] onto the grid like any other part. Build AND from a NAND and a NOT, then OR, XOR and so on. Everything else in the simulator is built the same way.\n" \
+		+ "Your part is now in the palette: drag [b]gates/NOT[/b] onto the grid like any other part. Add a second P and a second N to make a NAND, then AND, OR, XOR and so on. Everything else in the simulator is built the same way.\n" \
 		+ h("Where to go next") \
 		+ "[b]Controls[/b]: mouse and keys.   [b]Parts[/b]: what each part does.   [b]Wires[/b]: how nets work and hex wires.   [b]Tips[/b]: sharing, timing and pitfalls.\n" \
 		+ "Try a challenge: make a [b]latch[/b] from two cross-coupled NANDs, then a one-bit memory (a latch that only changes while a Write input is 1).\n"
@@ -61,9 +61,9 @@ static func _parts() -> String:
 		+ "• [b]Hex input[/b]: a 4-bit input. Click to count 0, 1 ... F. [b]Hex output[/b]: shows the digit 0-F.\n" \
 		+ "• [b]Hex to Binary[/b]: one hex wire in, four 1-bit outputs b0-b3 (b0 is the least significant bit). [b]Binary to Hex[/b] does the reverse. Neither adds delay.\n" \
 		+ h("Logic and notes") \
-		+ "• [b]GATES/NAND[/b] (in the saved parts, always present): a NAND built from four transistors. Output Q is NOT (A AND B). It is a normal saved part: decompose it ([b]E[/b]) to see the transistors.\n" \
+		+ "• There is no built-in gate: build NAND from transistors (two P in parallel from ON, two N in series to OFF) and save it.\n" \
 		+ "• [b]ON / OFF[/b] (IO folder): rails that always drive 1 / 0.\n" \
-		+ "• [b]N-transistor / P-transistor[/b]: a switch. Its top and bottom pins are joined while it conducts: an N when its gate is 1, a P when its gate is 0 (one tick after the gate changes). Pull a wire up through P-transistors from ON and down through N-transistors to OFF to build gates from scratch, as GATES/NAND does. If both rails get joined the wire turns red (a short); a wire nothing drives keeps its last level.\n" \
+		+ "• [b]N-transistor / P-transistor[/b]: a switch. Its top and bottom pins are joined while it conducts: an N when its gate is 1, a P when its gate is 0 (one tick after the gate changes). Pull a wire up through P-transistors from ON and down through N-transistors to OFF to build gates from scratch. If both rails get joined the wire turns red (a short); a wire nothing drives keeps its last level.\n" \
 		+ "• [b]Note[/b]: a sticky note for the grid (several lines). It has no pins and does not affect the simulation.\n" \
 		+ h("Saved components") \
 		+ "Parts you saved appear below the Wire button. A [b]/[/b] in a name makes folders; click a folder to open its menu to the right.\n" \
