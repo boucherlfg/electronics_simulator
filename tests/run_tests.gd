@@ -2986,3 +2986,22 @@ func test_nothing_is_added_to_the_library_automatically() -> void:
 		check(Lib.migrate_all() == 0 and Lib.defs["OLD"].parts[0].type == "nand", "without a GATES/NAND of your own, old NAND parts are left as they are")
 		_install_test_nand()
 		check(Lib.migrate_all() == 1 and Lib.defs["OLD"].parts[0].type == "custom:GATES/NAND", "once you save a GATES/NAND they adopt it"))
+
+func test_right_click_on_a_name_renames_and_left_click_does_not() -> void:
+	var main := _spawn_main()
+	var g := Lib.make("source")
+	g.label_name = "S"
+	g.position = Vector2(300, 300)
+	main.add_child(g)
+	var ev := func(button: int) -> void:
+		var e := InputEventMouseButton.new()
+		e.button_index = button
+		e.pressed = true
+		e.position = main.get_canvas_transform() * Vector2(300, 300 + g.top_extent() - 10)
+		main._unhandled_input(e)
+	check(g.name_hit(Vector2(300, 300 + g.top_extent() - 10)), "(the test click is on the name)")
+	ev.call(MOUSE_BUTTON_LEFT)
+	check(main._edit == null, "left-clicking a name no longer renames")
+	ev.call(MOUSE_BUTTON_RIGHT)
+	check(main._edit != null and main._editing == g, "right-clicking the name starts a rename")
+	main.free()

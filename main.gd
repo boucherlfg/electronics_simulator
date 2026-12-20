@@ -1172,16 +1172,19 @@ func _unhandled_input(event: InputEvent) -> void:
 					if c.type_id.begins_with("custom:"):
 						_sel.erase(c)
 						_decompose(c)
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+		var rwp: Vector2 = get_canvas_transform().affine_inverse() * event.position   # right-click the name above a part to rename it
+		var rkids := get_children()
+		rkids.reverse()
+		for c in rkids:
+			if c.is_in_group("components") and c.name_hit(rwp):
+				_start_rename(c)
+				get_viewport().set_input_as_handled()
+				return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		get_viewport().gui_release_focus()   # e.g. leave the console text so shortcuts work on the grid again
 		var wp := get_global_mouse_position()
 		var ctrl: bool = event.ctrl_pressed or event.meta_pressed
-		var kids := get_children()
-		kids.reverse()
-		for c in kids:
-			if c.is_in_group("components") and c.name_hit(wp):
-				_start_rename(c)
-				return
 		if event.double_click:   # double-click a note to edit its text
 			var hit_note := _top_component_at(wp)
 			if hit_note != null and hit_note.type_id == "note":

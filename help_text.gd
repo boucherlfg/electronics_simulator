@@ -29,7 +29,7 @@ static func _start() -> String:
 		+ step(3, "Run it") \
 		+ "Click the input to flip it between 0 and 1. The output lamp turns on and off the other way round: that is a NOT gate. A transistor takes one tick to react (see Pause, Step and the speed slider at the bottom).\n" \
 		+ step(4, "Save it as a part") \
-		+ "Select the parts (drag a rectangle on empty space), press [b]Save as component[/b] and name it [b]gates/NOT[/b]. The slash makes a folder. Inputs become the part's inputs and output pins become its outputs, named after their labels (click a name above a part to rename it).\n" \
+		+ "Select the parts (drag a rectangle on empty space), press [b]Save as component[/b] and name it [b]gates/NOT[/b]. The slash makes a folder. Inputs become the part's inputs and output pins become its outputs, named after their labels (right-click a name above a part to rename it).\n" \
 		+ step(5, "Reuse it") \
 		+ "Your part is now in the palette: drag [b]gates/NOT[/b] onto the grid like any other part. Add a second P and a second N to make a NAND, then AND, OR, XOR and so on. Everything else in the simulator is built the same way.\n" \
 		+ h("Where to go next") \
@@ -41,7 +41,7 @@ static func _controls() -> String:
 		+ "• [b]Click[/b] a part to select it; click a source or hex input to change its value.\n" \
 		+ "• [b]Drag[/b] a part to move it (the whole selection moves together). Drag from a pin to draw a wire.\n" \
 		+ "• [b]Drag on empty space[/b] for a selection rectangle; add " + key("Ctrl") + " to add to the selection. " + key("Ctrl") + "+click toggles one part.\n" \
-		+ "• [b]Click a name[/b] above a part to rename it. [b]Double-click a note[/b] to edit its text.\n" \
+		+ "• [b]Right-click a name[/b] above a part to rename it. [b]Double-click a note[/b] to edit its text.\n" \
 		+ "• [b]Wheel[/b] zooms. [b]Middle or right drag[/b] pans (there are no keyboard pan keys).\n" \
 		+ "• [b]Drop on the palette[/b] to delete what you are dragging.\n" \
 		+ h("Keyboard") \
@@ -68,7 +68,7 @@ static func _parts() -> String:
 		+ h("Saved components") \
 		+ "Parts you saved appear below the Wire button. A [b]/[/b] in a name makes folders; click a folder to open its menu to the right.\n" \
 		+ "• [b]Drag[/b] one out onto the grid to place it. Drag up or down inside the list to reorder.\n" \
-		+ "• [b]Right-click[/b] to rename a part or folder (Enter confirms, Esc cancels; a path with / moves it).\n" \
+		+ "• [b]Right-click[/b] the name above a part, or a palette entry or folder, to rename it (Enter confirms, Esc cancels; a path with / moves it).\n" \
 		+ "• [b]x[/b] removes it from the list (copies on the grid keep working).\n" \
 		+ "• [b]Save as component[/b] saves the [b]selected[/b] parts. With nothing selected it saves everything and warns you first. Saving under an existing name replaces it (copies already on the grid keep their old insides until you reload).\n" \
 		+ "• If a new version changes the ports (you renamed or added a source or output), the dialog and a warning list which circuits use it, and their wires are re-pointed where that is unambiguous."
