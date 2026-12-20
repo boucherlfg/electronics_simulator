@@ -2638,7 +2638,7 @@ func test_console_open_locks_the_wheel_zoom() -> void:
 
 # ---------- several drivers, floating wires ----------
 
-func test_floating_wire_reads_zero() -> void:
+func test_floating_wire_keeps_its_last_level() -> void:
 	var s := mk("source")
 	var j := mk("junction")
 	var o := mk("output")
@@ -2652,10 +2652,10 @@ func test_floating_wire_reads_zero() -> void:
 	wires.connections = wires.connections.filter(func(c): return c.from != s and c.to != s)
 	tick()
 	tick()
-	check(o.value == false, "a wire nobody drives reads 0 (no memory)")
-	s.value = false
+	check(o.value == true, "a floating wire keeps the level it had")
+	s.value = false   # the removed source no longer matters
 	tick()
-	check(o.value == false, "and it stays 0")
+	check(o.value == true, "and nothing else changes it")
 
 func test_floating_wire_starts_at_zero() -> void:
 	var j := mk("junction")
@@ -2758,10 +2758,10 @@ func test_transistor_conducts_by_gate() -> void:
 	g.value = true
 	tick(3)
 	check(o.value == true, "gate 1: N conducts and passes the 1")
-	check(o2.value == false, "gate 1: P opens and its wire falls to 0")
+	check(o2.value == true, "gate 1: P opens, its wire floats and keeps the 1")
 	g.value = false
 	tick(3)
-	check(o.value == false, "N opens again: the wire falls to 0")
+	check(o.value == true, "N opens again: the floating wire keeps its last value")
 	check(n.value == false and p.value == true, "N is open, P is conducting")
 
 func test_transistor_delay_is_one_tick() -> void:

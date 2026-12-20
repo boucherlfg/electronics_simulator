@@ -63,7 +63,7 @@ static func _parts() -> String:
 		+ h("Logic and notes") \
 		+ "• There is no built-in gate: build NAND from transistors (two P in parallel from ON, two N in series to OFF) and save it.\n" \
 		+ "• [b]ON / OFF[/b] (IO folder): rails that always drive 1 / 0.\n" \
-		+ "• [b]N-transistor / P-transistor[/b]: a switch. Its top and bottom pins are joined while it conducts: an N when its gate is 1, a P when its gate is 0 (one tick after the gate changes). Pull a wire up through P-transistors from ON and down through N-transistors to OFF to build gates from scratch. If both rails get joined the wire turns red (a short); a wire nothing drives reads 0, so pair every P-transistor pull-up with an N-transistor pull-down.\n" \
+		+ "• [b]N-transistor / P-transistor[/b]: a switch. Its top and bottom pins are joined while it conducts: an N when its gate is 1, a P when its gate is 0 (one tick after the gate changes). Pull a wire up through P-transistors from ON and down through N-transistors to OFF to build gates from scratch. If both rails get joined the wire turns red (a short); a wire nothing drives keeps its last level.\n" \
 		+ "• [b]Note[/b]: a sticky note for the grid (several lines). It has no pins and does not affect the simulation.\n" \
 		+ h("Saved components") \
 		+ "Parts you saved appear below the Wire button. A [b]/[/b] in a name makes folders; click a folder to open its menu to the right.\n" \
@@ -75,7 +75,7 @@ static func _parts() -> String:
 
 static func _wires() -> String:
 	return TITLE % "How wires work" + "\n" \
-		+ "Wires have no direction. Everything joined by wires and junctions is one [b]net[/b], and its level is whatever the outputs on it drive. Several outputs may share a net: if they agree that is the level, and if they disagree the wire turns [color=#ff5a5a]red[/color] and reads 0 (a short). A net that nothing drives reads 0.\n" \
+		+ "Wires have no direction. Everything joined by wires and junctions is one [b]net[/b], and its level is whatever the outputs on it drive. Several outputs may share a net: if they agree that is the level, and if they disagree the wire turns [color=#ff5a5a]red[/color] and reads 0 (a short). A net that nothing drives keeps the level it had last (0 at the start).\n" \
 		+ h("Drawing") \
 		+ "• Drag from a pin to another pin.\n" \
 		+ "• Release on [b]empty space[/b] to end the wire in a junction; release on [b]another wire[/b] to attach to it (the wire is split by a junction).\n" \

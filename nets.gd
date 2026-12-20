@@ -37,8 +37,8 @@ static func levels(conns: Array, prev := {}) -> Dictionary:
 ## For every wired pin: {levels: key -> level, bits: key -> 1 or 4 (0 if the net has only junctions),
 ## conflicts: key -> true on a net whose outputs disagree}.
 ## Several outputs may share a net. If they all agree, that is its level. If they disagree it is a
-## clash: the net reads 0 and is flagged so it can be drawn red. A net nobody drives reads 0.
-## (`prev` is unused; it is kept so callers need not change.)
+## clash: the net reads 0 and is flagged so it can be drawn red. A net nobody drives keeps the level
+## it had last time (`prev`: the levels this function returned before), starting at 0.
 static func analyze(conns: Array, prev := {}) -> Dictionary:
 	var parent := {}
 	var pbits := {}
@@ -82,6 +82,12 @@ static func analyze(conns: Array, prev := {}) -> Dictionary:
 			net_clash[r] = true
 	for r in net_clash:
 		net_level[r] = 0 if typeof(net_level[r]) == TYPE_INT else false
+	var held := {}   # undriven net -> the level it had last time
+	if not prev.is_empty():
+		for k in parent:
+			var r := _find(parent, k)
+			if not net_level.has(r) and prev.has(k):
+				held[r] = merge(held[r], prev[k]) if held.has(r) else prev[k]
 	var net_bits := {}
 	for k in pbits:
 		if pbits[k] > 0:
@@ -91,7 +97,7 @@ static func analyze(conns: Array, prev := {}) -> Dictionary:
 	var conflicts := {}
 	for k in parent:
 		var r := _find(parent, k)
-		out[k] = net_level[r] if net_level.has(r) else (0 if net_bits.get(r, 1) == 4 else false)
+		out[k] = net_level[r] if net_level.has(r) else held.get(r, false)
 		bits[k] = net_bits.get(r, 0)
 		if net_clash.has(r):
 			conflicts[k] = true
