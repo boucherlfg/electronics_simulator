@@ -145,7 +145,12 @@ func _next_value(ins: Dictionary, tick: int):
 		last_changed = _substep(tick, false)
 	_settled = not last_changed
 	_oscillating = last_changed
-	if memo_key >= 0 and _settled and _memo.size() < 4096:
+	var floating := false
+	if not _switches.is_empty():   # a floating wire that is read remembers the past: the result is not a function of the inputs
+		_float_seen = false
+		_net_levels()
+		floating = _float_seen
+	if memo_key >= 0 and _settled and not floating and _memo.size() < 4096:
 		var outs2 := []
 		for k in _out_keys:
 			outs2.append(_out_nodes[k].value)
@@ -188,6 +193,8 @@ var _drivers: Array = []         # net -> [[part, pin], ...] of output pins on i
 var _in_nets := {}               # part -> [[pin, net], ...] of its input pins (all other inputs read false)
 var _io_net := {}                # junction -> net
 var _switches: Array = []        # [transistor, net of a, net of b]
+var _read: Array = []            # net -> true if some input pin reads it
+var _float_seen := false         # set by _net_levels when a net that is read is driven by nothing
 var _held: Array = []            # net -> level it had when last driven (floating nets keep it)
 var _ticked_list: Array = []
 var _plain_list: Array = []
@@ -255,10 +262,16 @@ func _compile() -> void:
 	for p in _sw_nets:
 		if _sw_nets[p].has("a") and _sw_nets[p].has("b"):
 			_switches.append([p, _sw_nets[p].a, _sw_nets[p].b])
+	_read = []
+	_read.resize(_n_nets)
+	_read.fill(false)
+	for p in _in_nets:
+		for e in _in_nets[p]:
+			_read[e[1]] = true
 	_held = []
 	_held.resize(_n_nets)
 	_held.fill(false)
-	_pure = _switches.is_empty() and _input_bits() <= 60 and _acyclic()
+	_pure = _input_bits() <= 60 and _acyclic()
 
 ## True if no signal can travel in a loop, and every nested saved part is itself feedback-free.
 func _acyclic() -> bool:
@@ -272,14 +285,34 @@ func _acyclic() -> bool:
 	for p in parts:
 		succ[p] = []
 		indeg[p] = 0
+	# Transistors can pass a signal between the nets on their terminals, so for this check all nets
+	# a transistor touches count as one, and the transistor itself is a source of that net.
+	var par := range(_n_nets)
+	var find := func(i: int) -> int:
+		while par[i] != i:
+			par[i] = par[par[i]]
+			i = par[i]
+		return i
+	for s in _switches:
+		var ra: int = find.call(s[1])
+		var rb: int = find.call(s[2])
+		if ra != rb:
+			par[ra] = rb
+	var sources := {}   # net group -> parts that can change its level
 	for net in _n_nets:
+		var r: int = find.call(net)
+		if not sources.has(r):
+			sources[r] = []
 		for d in _drivers[net]:
-			for p in parts:
-				if _in_nets.has(p):
-					for e in _in_nets[p]:
-						if e[1] == net:
-							succ[d[0]].append(p)
-							indeg[p] += 1
+			sources[r].append(d[0])
+	for s in _switches:
+		sources[find.call(s[1])].append(s[0])
+	for p in parts:
+		if _in_nets.has(p):
+			for e in _in_nets[p]:
+				for src in sources.get(find.call(e[1]), []):
+					succ[src].append(p)
+					indeg[p] += 1
 	var queue: Array = []
 	for p in parts:
 		if indeg[p] == 0:
@@ -350,8 +383,11 @@ func _net_levels() -> Array:
 	var g_level := {}
 	var g_clash := {}
 	var g_held := {}
+	var g_read := {}
 	for i in _n_nets:
 		var r: int = find.call(i)
+		if _read[i]:
+			g_read[r] = true
 		if driven[i]:
 			if clashed[i]:
 				g_clash[r] = true
@@ -367,6 +403,8 @@ func _net_levels() -> Array:
 		lv[i] = g_level[r] if g_level.has(r) else g_held[r]
 		if g_level.has(r):
 			_held[i] = lv[i]
+		elif g_read.has(r):
+			_float_seen = true
 	return lv
 
 func _ins_of(p: Node2D, lv: Array) -> Dictionary:

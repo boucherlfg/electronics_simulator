@@ -78,7 +78,6 @@ func _build_palette() -> void:
 	_palette_box = VBoxContainer.new()
 	panel.add_child(_palette_box)
 	_build_io_folder()
-	_add_palette_button("NAND gate", "nand")
 	_add_palette_button("N-transistor", "ntrans", "A switch: joins its top and bottom pins while the gate is 1 (one tick after it changes). Drag out onto the grid to place it")
 	_add_palette_button("P-transistor", "ptrans", "A switch: joins its top and bottom pins while the gate is 0 (one tick after it changes). Drag out onto the grid to place it")
 	_add_palette_button("Note", "note")

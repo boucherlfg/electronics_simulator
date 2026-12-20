@@ -3,7 +3,6 @@ extends RefCounted
 
 const SourceScript := preload("res://source.gd")
 const OutputScript := preload("res://output.gd")
-const NandScript := preload("res://nand.gd")
 const CustomScript := preload("res://custom.gd")
 const JunctionScript := preload("res://junction.gd")
 const NoteScript := preload("res://note.gd")
@@ -16,14 +15,14 @@ const TransistorScript := preload("res://transistor.gd")
 const Log := preload("res://log.gd")
 static var save_path := "user://components.json"   # overridable for tests
 
-static var defs := {}   # name -> {parts: [...], wires: [...]}
+static var defs := {}
+static var extra_scripts := {}   # type -> script: extra part types (the tests register a stand-in NAND)   # name -> {parts: [...], wires: [...]}
 
 static func make(type: String) -> Node2D:
 	var n: Node2D = null
 	match type:
 		"source": n = SourceScript.new()
 		"output": n = OutputScript.new()
-		"nand": n = NandScript.new()
 		"junction": n = JunctionScript.new()
 		"note": n = NoteScript.new()
 		"hexsource": n = HexSourceScript.new()
@@ -33,7 +32,9 @@ static func make(type: String) -> Node2D:
 		"on", "off": n = RailScript.new()
 		"ntrans", "ptrans": n = TransistorScript.new()
 		_:
-			if type.begins_with("custom:") and defs.has(type.substr(7)):
+			if extra_scripts.has(type):
+				n = extra_scripts[type].new()
+			elif type.begins_with("custom:") and defs.has(type.substr(7)):
 				n = CustomScript.new()
 				n.setup(type.substr(7), defs[type.substr(7)], make)
 	if n != null:
@@ -71,8 +72,83 @@ static func load_defs() -> void:
 		var d = JSON.parse_string(f.get_as_text())
 		if d is Dictionary:
 			defs = d
-			if repair_all() > 0:
+			var changed := migrate_all() > 0
+			changed = repair_all() > 0 or changed
+			if changed:
 				save_defs()
+	ensure_nand()
+
+# ---------- the NAND gate is a saved circuit made of transistors ----------
+
+const NAND_NAME := "GATES/NAND"
+
+## The CMOS NAND: two P-transistors in parallel up to ON, two N-transistors in series down to OFF.
+static func nand_def() -> Dictionary:
+	var parts := [
+		{"id": "a", "type": "source", "name": "A", "pos": [-200, -40], "rot": 0},
+		{"id": "b", "type": "source", "name": "B", "pos": [-200, 100], "rot": 0},
+		{"id": "on", "type": "on", "name": "", "pos": [0, -200], "rot": 0},
+		{"id": "p1", "type": "ptrans", "name": "", "pos": [-40, -120], "rot": 0},
+		{"id": "p2", "type": "ptrans", "name": "", "pos": [40, -120], "rot": 0},
+		{"id": "j", "type": "junction", "name": "", "pos": [0, -40], "rot": 0},
+		{"id": "n1", "type": "ntrans", "name": "", "pos": [0, 20], "rot": 0},
+		{"id": "n2", "type": "ntrans", "name": "", "pos": [0, 100], "rot": 0},
+		{"id": "off", "type": "off", "name": "", "pos": [0, 180], "rot": 0},
+		{"id": "q", "type": "output", "name": "Q", "pos": [160, -40], "rot": 0}]
+	var wires := [["on", "out", "p1", "a"], ["on", "out", "p2", "a"], ["p1", "b", "j", "io"], ["p2", "b", "j", "io"],
+		["j", "io", "n1", "a"], ["n1", "b", "n2", "a"], ["n2", "b", "off", "out"], ["j", "io", "q", "in"],
+		["a", "out", "p1", "g"], ["a", "out", "n1", "g"], ["b", "out", "p2", "g"], ["b", "out", "n2", "g"]]
+	return {"parts": parts, "wires": wires}
+
+## Makes sure the library has the transistor NAND (old circuits that used the built-in gate point at it).
+static func ensure_nand() -> void:
+	if extra_scripts.has("nand"):
+		return
+	if defs.has(NAND_NAME):
+		var ps := pins_of_type("custom:" + NAND_NAME)
+		if ps.in == ["i_A", "i_B"] and ps.out == ["o_Q"]:
+			return
+	defs[NAND_NAME] = nand_def()
+	save_defs()
+
+## Old circuits used a built-in "nand" part (pins a, b, out). Point them at GATES/NAND (i_A, i_B, o_Q).
+const NAND_PINS := {"a": "i_A", "b": "i_B", "out": "o_Q"}
+
+## Converts the built-in NAND parts of one saved circuit. Returns how many were converted.
+static func migrate_def(d: Dictionary) -> int:
+	if extra_scripts.has("nand"):
+		return 0
+	var ids := {}
+	for p in d.parts:
+		if p.type == "nand":
+			p.type = "custom:" + NAND_NAME
+			ids[p.id] = true
+	if ids.is_empty():
+		return 0
+	for w in d.wires:
+		if ids.has(w[0]) and NAND_PINS.has(w[1]):
+			w[1] = NAND_PINS[w[1]]
+		if ids.has(w[2]) and NAND_PINS.has(w[3]):
+			w[3] = NAND_PINS[w[3]]
+	return ids.size()
+
+static func migrate_all() -> int:
+	var n := 0
+	for name in defs:
+		if _valid_def(defs[name]):
+			n += migrate_def(defs[name])
+	return n
+
+## Do all the parts of a saved circuit resolve (builtin types or saved circuits that exist)?
+static func validate_defs_ok(def_name: String) -> bool:
+	for p in defs[def_name].parts:
+		var ty: String = p.type
+		if ty.begins_with("custom:"):
+			if not defs.has(ty.substr(7)):
+				return false
+		elif not BUILTIN_TYPES.has(ty) and not extra_scripts.has(ty):
+			return false
+	return true
 
 static func save_defs() -> void:
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
@@ -233,7 +309,7 @@ static func tree(names: Array) -> Array:
 const CLIP_APP := "electronics_simulator"
 const CLIP_MAX_CHARS := 2000000
 const CLIP_MAX_PARTS := 5000
-const BUILTIN_TYPES := ["source", "output", "nand", "junction", "note", "hexsource", "hexoutput", "hex2bin", "bin2hex", "on", "off", "ntrans", "ptrans"]
+const BUILTIN_TYPES := ["source", "output", "junction", "note", "hexsource", "hexoutput", "hex2bin", "bin2hex", "on", "off", "ntrans", "ptrans"]
 
 static func _collect_used(def_name: String, used: Dictionary) -> void:
 	if used.has(def_name) or not defs.has(def_name):
@@ -322,6 +398,12 @@ static func clip_from_text(text: String) -> Dictionary:
 			return fail.call("malformed circuit")
 		items.append({"type": it.type, "name": it.name, "rot": int(it.get("rot", 0)), "value": _clip_value(it.get("value")),
 			"pos": Vector2(it.pos[0], it.pos[1])})
+	var legacy := not extra_scripts.has("nand")
+	var was_nand := []   # items that were the old built-in NAND
+	for it in items:
+		was_nand.append(legacy and it.type == "nand")
+		if was_nand[-1]:
+			it.type = "custom:" + NAND_NAME
 	var wires := []
 	for w in d.wires:
 		if not (w is Dictionary and _is_num(w.get("a")) and _is_num(w.get("b")) and w.get("fp") is String and w.get("tp") is String):
@@ -330,7 +412,9 @@ static func clip_from_text(text: String) -> Dictionary:
 		var b := int(w.b)
 		if a < 0 or b < 0 or a >= items.size() or b >= items.size():
 			return fail.call("malformed circuit")
-		wires.append({"a": a, "fp": w.fp, "b": b, "tp": w.tp, "mx": w.mx if _is_num(w.get("mx")) else null})
+		var fp: String = NAND_PINS.get(w.fp, w.fp) if was_nand[a] else w.fp
+		var tp: String = NAND_PINS.get(w.tp, w.tp) if was_nand[b] else w.tp
+		wires.append({"a": a, "fp": fp, "b": b, "tp": tp, "mx": w.mx if _is_num(w.get("mx")) else null})
 	var in_defs := {}
 	var raw_defs = d.get("defs", {})
 	if not raw_defs is Dictionary:
@@ -339,6 +423,9 @@ static func clip_from_text(text: String) -> Dictionary:
 		if normalize_name(n) != n or n == "" or not _valid_def(raw_defs[n]):
 			return fail.call("malformed circuit")
 		in_defs[n] = raw_defs[n]
+		migrate_def(in_defs[n])
+	if not extra_scripts.has("nand") and items.any(func(it): return it.type == "custom:" + NAND_NAME):
+		in_defs[NAND_NAME] = nand_def()   # (an existing GATES/NAND in the library wins when merged)
 	return {"err": "", "clip": {"items": items, "wires": wires}, "defs": in_defs}
 
 ## Adds the circuits in `incoming` that are not in the library yet (existing names win).
@@ -346,6 +433,7 @@ static func clip_from_text(text: String) -> Dictionary:
 ## Returns {err, added}; on error nothing is added.
 static func merge_defs(incoming: Dictionary) -> Dictionary:
 	var added := []
+	ensure_nand()   # pasted circuits that used the old built-in NAND now refer to this one
 	for n in incoming:
 		if not defs.has(n):
 			defs[n] = incoming[n]
@@ -358,7 +446,7 @@ static func merge_defs(incoming: Dictionary) -> Dictionary:
 			if ty.begins_with("custom:"):
 				if not defs.has(ty.substr(7)):
 					err = "'%s' needs a circuit that is missing ('%s')." % [n, ty.substr(7)]
-			elif not BUILTIN_TYPES.has(ty):
+			elif not BUILTIN_TYPES.has(ty) and not extra_scripts.has(ty):
 				err = "'%s' contains an unknown part." % n
 		if err == "" and _uses(n, n, {}):
 			err = "'%s' contains itself." % n

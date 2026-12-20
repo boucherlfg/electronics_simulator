@@ -23,9 +23,9 @@ static func pages() -> Array:
 static func _start() -> String:
 	return TITLE % "Build your first circuit" + "\nIn about two minutes you will build a NOT gate, test it, and save it as a reusable part.\n" \
 		+ step(1, "Place three parts") \
-		+ "Open the [b]IO[/b] folder (top left) and drag a [b]Input pin[/b] onto the grid. Drag an [b]Output pin[/b] next to it, and a [b]NAND gate[/b] in between.\n" \
+		+ "Open the [b]IO[/b] folder (top left) and drag a [b]Input pin[/b] onto the grid. Drag an [b]Output pin[/b] next to it, and a [b]NAND[/b] (open the [b]GATES[/b] folder in the saved parts) in between.\n" \
 		+ step(2, "Connect them") \
-		+ "Drag from a pin to another pin. Blue arrowheads are inputs, orange dots are outputs. Wire the source to [b]both[/b] NAND inputs, then the NAND output to the output pin.\n" \
+		+ "Drag from a pin to another pin. Blue arrowheads are inputs, orange dots are outputs. Wire the source to [b]both[/b] NAND inputs (A and B), then the NAND output (Q) to the output pin.\n" \
 		+ step(3, "Run it") \
 		+ "Click the source to flip it between 0 and 1. The output lamp turns on and off the other way round: you built a NOT gate, because NAND(a, a) = NOT a. A gate takes one tick to react (see Pause, Step and the speed slider at the bottom).\n" \
 		+ step(4, "Save it as a part") \
@@ -61,9 +61,9 @@ static func _parts() -> String:
 		+ "• [b]Hex input[/b]: a 4-bit input. Click to count 0, 1 ... F. [b]Hex output[/b]: shows the digit 0-F.\n" \
 		+ "• [b]Hex to Binary[/b]: one hex wire in, four 1-bit outputs b0-b3 (b0 is the least significant bit). [b]Binary to Hex[/b] does the reverse. Neither adds delay.\n" \
 		+ h("Logic and notes") \
-		+ "• [b]NAND gate[/b]: the one building block. Output is NOT (a AND b), after one tick.\n" \
+		+ "• [b]GATES/NAND[/b] (in the saved parts, always present): a NAND built from four transistors. Output Q is NOT (A AND B). It is a normal saved part: decompose it ([b]E[/b]) to see the transistors.\n" \
 		+ "• [b]ON / OFF[/b] (IO folder): rails that always drive 1 / 0.\n" \
-		+ "• [b]N-transistor / P-transistor[/b]: a switch. Its top and bottom pins are joined while it conducts: an N when its gate is 1, a P when its gate is 0 (one tick after the gate changes). Pull a wire up through P-transistors from ON and down through N-transistors to OFF to build a NAND without the built-in gate. If both rails get joined the wire turns red (a short); a wire nothing drives keeps its last level.\n" \
+		+ "• [b]N-transistor / P-transistor[/b]: a switch. Its top and bottom pins are joined while it conducts: an N when its gate is 1, a P when its gate is 0 (one tick after the gate changes). Pull a wire up through P-transistors from ON and down through N-transistors to OFF to build gates from scratch, as GATES/NAND does. If both rails get joined the wire turns red (a short); a wire nothing drives keeps its last level.\n" \
 		+ "• [b]Note[/b]: a sticky note for the grid (several lines). It has no pins and does not affect the simulation.\n" \
 		+ h("Saved components") \
 		+ "Parts you saved appear below the Wire button. A [b]/[/b] in a name makes folders; click a folder to open its menu to the right.\n" \
@@ -87,7 +87,7 @@ static func _wires() -> String:
 
 static func _tips() -> String:
 	return TITLE % "Time" + "\n" \
-		+ "• Every NAND takes [b]one tick[/b] to react. That delay is what lets feedback loops such as latches hold a value.\n" \
+		+ "• Every NAND (and every transistor) takes [b]one tick[/b] to react. That delay is what lets feedback loops such as latches hold a value.\n" \
 		+ "• A saved component reacts within a single tick however deep it is inside (it \"compresses\"). Decompose it ([b]E[/b]) to get the real gates and their delays back. Build edge detectors and pulse generators on the grid, not inside saved parts.\n" \
 		+ "• A circuit that can never settle (a clock) advances one gate delay per tick.\n" \
 		+ h("Sharing circuits") \

@@ -20,6 +20,7 @@ func _process(_delta: float) -> bool:
 		return false
 	_started = true
 	Lib.save_path = "user://test_components.json"
+	Lib.extra_scripts["nand"] = preload("res://tests/test_nand.gd")   # a stand-in 1-tick gate for engine tests
 	for m in get_method_list_of_tests():
 		_current = m
 		_fresh()
@@ -416,7 +417,7 @@ func _spawn_main() -> Node2D:
 func test_main_scene_loads() -> void:
 	var main := _spawn_main()
 	check(main._wires != null, "main created the wires node")
-	check(main._palette_box.get_child_count() == 7 and main._custom_box.get_child_count() == 0, "palette has the 4 built-in parts (+wire, +saved box) and no saved ones")
+	check(main._palette_box.get_child_count() == 6 and main._custom_box.get_child_count() == 0, "palette has the built-in parts (no NAND any more), the wire button and the saved box and no saved ones")
 	main.free()
 
 func test_main_palette_lists_saved_components() -> void:
@@ -2865,3 +2866,98 @@ func test_transistor_clipboard_roundtrip() -> void:
 	var text := Lib.clip_to_text(clip)
 	var back := Lib.clip_from_text(text)
 	check(back.err == "" or not back.has("err"), "clipboard accepts the new parts (%s)" % [back.get("err", "")])
+
+
+# ---------- the NAND gate is a saved transistor circuit ----------
+
+func _with_real_nand(f: Callable) -> void:
+	var saved: Dictionary = Lib.extra_scripts.duplicate()
+	Lib.extra_scripts.erase("nand")
+	f.call()
+	Lib.extra_scripts = saved
+
+func test_real_nand_truth_table_and_memo() -> void:
+	_with_real_nand(func():
+		Lib.ensure_nand()
+		check(Lib.defs.has("GATES/NAND"), "the library has GATES/NAND")
+		var a := mk("source")
+		var b := mk("source")
+		var g := mk("custom:GATES/NAND")
+		var o := mk("output")
+		wire(a, "out", g, "i_A")
+		wire(b, "out", g, "i_B")
+		wire(g, "o_Q", o, "in")
+		for av in [false, true]:
+			for bv in [false, true]:
+				a.value = av
+				b.value = bv
+				tick(3)
+				check(o.value == (not (av and bv)), "NAND(%s,%s)" % [av, bv])
+		check(g._pure, "the transistor NAND is feedback-free, so it is memoised")
+		check(g._memo.size() == 4, "all four input cases memoised (%d)" % g._memo.size()))
+
+func test_real_nand_latch_holds() -> void:
+	_with_real_nand(func():
+		Lib.ensure_nand()
+		var s := mk("source")   # active-low set / reset
+		var r := mk("source")
+		s.value = true
+		r.value = true
+		var n1 := mk("custom:GATES/NAND")
+		var n2 := mk("custom:GATES/NAND")
+		var q := mk("output")
+		var qn := mk("output")
+		wire(s, "out", n1, "i_A")
+		wire(n2, "o_Q", n1, "i_B")
+		wire(r, "out", n2, "i_A")
+		wire(n1, "o_Q", n2, "i_B")
+		wire(n1, "o_Q", q, "in")
+		wire(n2, "o_Q", qn, "in")
+		s.value = false
+		tick(4)
+		s.value = true
+		tick(6)
+		check(q.value == true and qn.value == false, "set, then released: Q stays 1")
+		r.value = false
+		tick(4)
+		r.value = true
+		tick(6)
+		check(q.value == false and qn.value == true, "reset, then released: Q stays 0"))
+
+func test_legacy_nand_parts_are_migrated() -> void:
+	_with_real_nand(func():
+		Lib.defs["OLD"] = {"parts": [
+			{"id": "0", "type": "source", "name": "A", "pos": [0, 0], "rot": 0},
+			{"id": "1", "type": "nand", "name": "N", "pos": [100, 0], "rot": 0},
+			{"id": "2", "type": "output", "name": "Q", "pos": [200, 0], "rot": 0}],
+			"wires": [["0", "out", "1", "a"], ["0", "out", "1", "b"], ["1", "out", "2", "in"]]}
+		check(Lib.migrate_all() == 1, "one NAND converted")
+		Lib.ensure_nand()
+		check(Lib.defs["OLD"].parts[1].type == "custom:GATES/NAND", "part type now points at GATES/NAND")
+		check(Lib.defs["OLD"].wires[0][3] == "i_A" and Lib.defs["OLD"].wires[1][3] == "i_B" and Lib.defs["OLD"].wires[2][1] == "o_Q", "pin names follow")
+		check(Lib.validate_defs_ok("OLD"), "the migrated circuit still resolves")
+		var s := mk("source")
+		var u := mk("custom:OLD")
+		var o := mk("output")
+		wire(s, "out", u, "i_A")
+		wire(u, "o_Q", o, "in")
+		tick(3)
+		check(o.value == true, "NOT(0) = 1")
+		s.value = true
+		tick(3)
+		check(o.value == false, "NOT(1) = 0"))
+
+func test_legacy_nand_in_clipboard_text_is_migrated() -> void:
+	_with_real_nand(func():
+		var text := JSON.stringify({"app": "electronics_simulator", "version": 1,
+			"items": [{"type": "source", "name": "A", "rot": 0, "value": false, "pos": [0, 0]},
+				{"type": "nand", "name": "N", "rot": 0, "value": false, "pos": [100, 0]}],
+			"wires": [{"a": 0, "fp": "out", "b": 1, "tp": "a", "mx": null}, {"a": 1, "fp": "out", "b": 0, "tp": "x", "mx": null}],
+			"defs": {}})
+		var back := Lib.clip_from_text(text)
+		check(back.err == "", "accepted (%s)" % back.err)
+		check(back.clip.items[1].type == "custom:GATES/NAND", "NAND item points at GATES/NAND")
+		check(back.clip.wires[0].tp == "i_A" and back.clip.wires[1].fp == "o_Q", "wire pin names follow")
+		check(back.defs.has("GATES/NAND"), "the clip carries the definition")
+		var res := Lib.merge_defs(back.defs)
+		check(res.err == "", "and it merges"))
