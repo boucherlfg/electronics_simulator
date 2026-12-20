@@ -143,16 +143,20 @@ static func validate(comps: Array, def_name: String) -> String:
 			var inner: String = c.type_id.substr(7)
 			if inner == def_name or _uses(inner, def_name, {}):
 				return "'%s' can't contain itself (directly or through another component)." % def_name
-	var ins := {}
+	var ins := {}   # input name -> its type (inputs may share a name: they are one port)
 	var outs := {}
 	for c in comps:
-		var seen: Dictionary = ins if is_in_type(c.type_id) else (outs if is_out_type(c.type_id) else {})
 		if is_in_type(c.type_id) or is_out_type(c.type_id):
 			if c.label_name == "":
 				return "Every source and output needs a name."
-			if seen.has(c.label_name):
-				return "Source/output names must be unique ('%s')." % c.label_name
-			seen[c.label_name] = true
+			if is_in_type(c.type_id):
+				if ins.has(c.label_name) and port_bits(ins[c.label_name]) != port_bits(c.type_id):
+					return "Inputs named '%s' must all be 1-bit or all hex." % c.label_name
+				ins[c.label_name] = c.type_id
+			else:
+				if outs.has(c.label_name):
+					return "Output names must be unique ('%s')." % c.label_name
+				outs[c.label_name] = true
 	if outs.is_empty():
 		return "Add at least one output pin."
 	return ""
@@ -452,7 +456,8 @@ static func pins_of_type(type: String) -> Dictionary:
 	if type.begins_with("custom:") and defs.has(type.substr(7)):
 		for p in defs[type.substr(7)].parts:
 			if is_in_type(p.type):
-				r["in"].append("i_" + p.name)
+				if not r["in"].has("i_" + p.name):
+					r["in"].append("i_" + p.name)
 			elif is_out_type(p.type):
 				r["out"].append("o_" + p.name)
 	return r
@@ -535,7 +540,8 @@ static func ports_of_parts(comps: Array) -> Dictionary:
 	var outs := []
 	for c in comps:
 		if is_in_type(c.type_id):
-			ins.append("i_" + c.label_name)
+			if not ins.has("i_" + c.label_name):
+				ins.append("i_" + c.label_name)
 		elif is_out_type(c.type_id):
 			outs.append("o_" + c.label_name)
 	return {"in": ins, "out": outs}
@@ -546,7 +552,8 @@ static func port_diff(def_name: String, comps: Array) -> Dictionary:
 	if defs.has(def_name):
 		for p in defs[def_name].parts:
 			if is_in_type(p.type):
-				old["in"].append("i_" + p.name)
+				if not old["in"].has("i_" + p.name):
+					old["in"].append("i_" + p.name)
 			elif is_out_type(p.type):
 				old["out"].append("o_" + p.name)
 	var new := ports_of_parts(comps)

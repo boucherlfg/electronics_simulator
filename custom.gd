@@ -10,7 +10,7 @@ var last_changed := false        # did anything inside change on the last evalua
 var def := {}                    # the saved definition this instance was built from
 var parts: Array = []            # internal components (never added to the scene tree)
 var conns: Array = []            # internal wires: {from, fp, to, tp}
-var _in_nodes := {}              # pin key -> internal Source
+var _in_nodes := {}              # pin key -> internal Sources (several when they share a name)
 var _out_nodes := {}             # pin key -> internal Output
 var _pins := {}
 var _in_keys: Array = []
@@ -47,6 +47,16 @@ func setup(p_name: String, p_def: Dictionary, factory: Callable) -> void:
 		if by_id.has(w[0]) and by_id.has(w[2]) and by_id[w[0]].pins().has(w[1]) and by_id[w[2]].pins().has(w[3]):
 			conns.append({"from": by_id[w[0]], "fp": w[1], "to": by_id[w[2]], "tp": w[3]})
 
+	# Sources that share a name are one input port that feeds all of them.
+	var same := {}
+	var first: Array = []
+	for n in ins:
+		if same.has(n.label_name):
+			same[n.label_name].append(n)
+		else:
+			same[n.label_name] = [n]
+			first.append(n)
+	ins = first
 	var font := ThemeDB.fallback_font
 	var max_in := 0.0
 	var max_out := 0.0
@@ -58,7 +68,7 @@ func setup(p_name: String, p_def: Dictionary, factory: Callable) -> void:
 	half = Vector2(hx, maxi(maxi(ins.size(), outs.size()), 1) * 20.0)
 	for i in ins.size():
 		var key: String = "i_" + ins[i].label_name
-		_in_nodes[key] = ins[i]
+		_in_nodes[key] = same[ins[i].label_name]
 		_in_keys.append(key)
 		_pins[key] = {"kind": "in", "pos": Vector2(-(hx + 20.0), (i - (ins.size() - 1) / 2.0) * 40.0), "bits": 4 if ins[i].type_id == "hexsource" else 1}
 	for i in outs.size():
@@ -122,7 +132,8 @@ func _next_value(ins: Dictionary, tick: int):
 	var same_inputs: bool = ins == _last_ins
 	_last_ins = ins
 	for key in _in_nodes:
-		_in_nodes[key].accept_input(ins.get(key, false))
+		for n in _in_nodes[key]:
+			n.accept_input(ins.get(key, false))
 	if _oscillating and same_inputs:
 		# Known oscillator under these inputs: don't retry settling, just advance one gate delay.
 		last_changed = _substep(tick, false)

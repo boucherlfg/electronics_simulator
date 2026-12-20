@@ -290,7 +290,13 @@ func test_validate_errors() -> void:
 	check(Lib.validate([s, o], "") != "", "empty name rejected")
 	check(Lib.validate([s, o], "X") == "", "valid circuit accepted")
 	var s2 := mk("source", "A")
-	check(Lib.validate([s, s2, o], "X") != "", "duplicate source names rejected")
+	check(Lib.validate([s, s2, o], "X") == "", "inputs sharing a name are allowed (one port)")
+	var o2 := mk("output", "Z")
+	check(Lib.validate([s, o, o2], "X") == "", "different output names are fine")
+	var o3 := mk("output", "Y")
+	check(Lib.validate([s, o, o3], "X") != "", "duplicate output names are still rejected")
+	var hs := mk("hexsource", "A")
+	check(Lib.validate([s, hs, o], "X") != "", "a 1-bit and a hex input can't share a name")
 	Lib.defs["X"] = {"parts": [], "wires": []}
 	check(Lib.validate([s, o], "X") == "", "an existing name is accepted: saving replaces it")
 
@@ -3005,3 +3011,46 @@ func test_right_click_on_a_name_renames_and_left_click_does_not() -> void:
 	ev.call(MOUSE_BUTTON_RIGHT)
 	check(main._edit != null and main._editing == g, "right-clicking the name starts a rename")
 	main.free()
+
+
+func test_inputs_with_the_same_name_are_one_port_feeding_all() -> void:
+	var a1 := mk("source", "A")
+	var a2 := mk("source", "A")
+	var b := mk("source", "B")
+	var g := mk("nand", "G")
+	var h := mk("nand", "H")
+	var o1 := mk("output", "P")
+	var o2 := mk("output", "Q")
+	a1.position = Vector2(0, 0); a2.position = Vector2(0, 100); b.position = Vector2(0, 200)
+	g.position = Vector2(100, 0); h.position = Vector2(100, 100)
+	o1.position = Vector2(200, 0); o2.position = Vector2(200, 100)
+	wire(a1, "out", g, "a"); wire(a1, "out", g, "b")
+	wire(a2, "out", h, "a"); wire(b, "out", h, "b")
+	wire(g, "out", o1, "in"); wire(h, "out", o2, "in")
+	var comps := get_nodes_in_group("components")
+	check(Lib.validate(comps, "TWIN") == "", "saves without an error")
+	check(Lib.ports_of_parts(comps).in.size() == 2, "the two A sources are one port")
+	Lib.defs["TWIN"] = Lib.serialize(comps, wires.connections)
+	check(Lib.pins_of_type("custom:TWIN").in == ["i_A", "i_B"], "pins_of_type lists A once")
+	for n in get_nodes_in_group("components"):
+		n.free()
+	wires.connections = []
+	var s := mk("source")
+	var t := mk("source")
+	var u := mk("custom:TWIN")
+	var p := mk("output")
+	var q := mk("output")
+	check(u.pins().keys().filter(func(k): return k.begins_with("i_")).size() == 2, "the part has two input pins")
+	wire(s, "out", u, "i_A")
+	wire(t, "out", u, "i_B")
+	wire(u, "o_P", p, "in")
+	wire(u, "o_Q", q, "in")
+	tick(4)
+	check(p.value == true and q.value == true, "A=0,B=0: P=NAND(0,0)=1, Q=NAND(0,0)=1")
+	s.value = true
+	t.value = true
+	tick(4)
+	check(p.value == false and q.value == false, "A=1 drives BOTH entry points: P=0 and Q=NAND(1,1)=0")
+	t.value = false
+	tick(4)
+	check(p.value == false and q.value == true, "A=1,B=0: P=0, Q=1")

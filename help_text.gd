@@ -69,6 +69,7 @@ static func _parts() -> String:
 		+ "Parts you saved appear below the Wire button. A [b]/[/b] in a name makes folders; click a folder to open its menu to the right.\n" \
 		+ "• [b]Drag[/b] one out onto the grid to place it. Drag up or down inside the list to reorder.\n" \
 		+ "• [b]Right-click[/b] the name above a part, or a palette entry or folder, to rename it (Enter confirms, Esc cancels; a path with / moves it).\n" \
+		+ "• Inputs that share a name become [b]one input[/b] on the saved component, feeding all of them. Output names must be unique.\n" \
 		+ "• [b]x[/b] removes it from the list (copies on the grid keep working).\n" \
 		+ "• [b]Save as component[/b] saves the [b]selected[/b] parts. With nothing selected it saves everything and warns you first. Saving under an existing name replaces it (copies already on the grid keep their old insides until you reload).\n" \
 		+ "• If a new version changes the ports (you renamed or added a source or output), the dialog and a warning list which circuits use it, and their wires are re-pointed where that is unambiguous."
