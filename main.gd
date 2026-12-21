@@ -63,6 +63,7 @@ var _select_btn: Button = null
 var _tb_wire: Button = null
 var _parts_btn: Button = null
 var _edit_btns: Dictionary = {}
+var _info_panel: Control = null
 const LONG_PRESS_MS := 550
 
 func _ready() -> void:
@@ -155,6 +156,12 @@ func _build_info() -> void:
 		tabs.custom_minimum_size = Vector2(clampf(vp.x - 40.0, 240.0, 640.0), clampf(vp.y - 140.0, 160.0, 600.0))
 	fit.call()
 	get_viewport().size_changed.connect(fit)
+	_info_panel = panel
+	if _mobile:
+		panel.offset_left = -50.0   # clear of the edit strip; opened from the menu
+		panel.offset_right = -50.0
+		panel.offset_top = 6.0
+		return
 	var btn := Button.new()
 	btn.text = "i"
 	btn.focus_mode = Control.FOCUS_NONE
@@ -361,7 +368,7 @@ func _build_mobile_ui() -> void:
 	$UI.add_child(menu)
 	menu.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	menu.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	menu.offset_left = -92.0
+	menu.offset_left = -212.0
 	menu.offset_right = -46.0
 	menu.offset_top = 6.0
 	var mrow := HBoxContainer.new()
@@ -378,12 +385,14 @@ func _build_mobile_ui() -> void:
 	_icon(mrow, "console", "Console", func():
 		menu.visible = false
 		_toggle_console())
-	menu.offset_left = -158.0
-	var mb := _icon($UI, "menu", "Menu: save, clear, console", func(): menu.visible = not menu.visible)
+	_icon(mrow, "info", "Help", func():
+		menu.visible = false
+		_info_panel.visible = not _info_panel.visible)
+	var mb := _icon($UI, "menu", "Menu: help, save, clear, console", func(): menu.visible = not menu.visible)
 	mb.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	mb.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	mb.offset_left = -80.0
-	mb.offset_right = -44.0
+	mb.offset_left = -40.0
+	mb.offset_right = -6.0
 	mb.offset_top = 6.0
 	mb.offset_bottom = 42.0
 

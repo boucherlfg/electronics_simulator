@@ -131,6 +131,9 @@ func _glyph(c: Vector2, u: float, col: Color) -> void:
 			var s := u * 0.8
 			for p in [Vector2(-u, -u), Vector2(u - s, -u), Vector2(-u, u - s), Vector2(u - s, u - s)]:
 				draw_rect(Rect2(c + p, Vector2(s, s)), col, false, 2.0)
+		"info":
+			draw_circle(c + Vector2(0, -u * 0.75), 2.2, col)
+			_line(c + Vector2(0, -u * 0.2), c + Vector2(0, u), col)
 		"menu":
 			for y in [-0.7, 0.0, 0.7]:
 				_line(c + Vector2(-u, u * y), c + Vector2(u, u * y), col)
