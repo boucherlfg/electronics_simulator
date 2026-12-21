@@ -3264,7 +3264,7 @@ func test_touch_text_entry_and_dialogs() -> void:
 	done.pressed.emit()
 	check(g.label_name == "Q" and main._edit == null, "Done applies the new name")
 	check(not is_instance_valid(main._edit_wrap) or main._edit_wrap.is_queued_for_deletion(), "the bar goes away")
-	check(main._save_dialog is CenterContainer, "the save dialog is centred on touch too")
+	check(main._save_dialog == null, "touch has no save dialog")
 	main.free()
 	Mobile.override = -1
 	Mobile.buzz()   # must not error off touch devices
@@ -3290,5 +3290,54 @@ func test_touch_parts_menu_closes_like_a_context_menu() -> void:
 	main._on_palette_down("source")
 	main._close_parts_menu()
 	check(not main._palette.visible, "choosing a part by dragging it out closes the menu")
+	main.free()
+	Mobile.override = -1
+
+func test_touch_save_is_a_name_entry_with_confirmation() -> void:
+	Mobile.override = 1
+	var main := _spawn_main()
+	var src := Lib.make("source")
+	src.label_name = "A"
+	src.position = Vector2(0, 0)
+	main.add_child(src)
+	main._mobile_save()
+	check(main._edit == null, "no output: an error, and no text box")
+	var out := Lib.make("output")
+	out.label_name = "Q"
+	out.position = Vector2(100, 0)
+	main.add_child(out)
+	main._wires.connect_pins({"comp": src, "pin": "out"}, {"comp": out, "pin": "in"})
+	main._mobile_save()
+	check(main._edit != null and main._edit_wrap != null, "with an output, a name box opens (like a rename)")
+	main._edit.text = "tst/one"
+	main._finish_rename(true)
+	check(Lib.defs.has("tst/one"), "Done saves under that name")
+	main._mobile_save()
+	main._edit.text = "tst/one"
+	main._finish_rename(true)
+	var asks := main.get_node("UI").get_children().filter(func(c): return c is PanelContainer and c.get_child_count() > 0 and c.get_child(0) is HBoxContainer and c.get_child(0).get_child(0) is Label)
+	check(not asks.is_empty(), "saving over an existing name asks first")
+	Lib.defs.erase("tst/one")
+	Lib.defs.erase("tst")
+	main.free()
+	Mobile.override = -1
+
+func test_touch_hold_in_the_parts_list_renames_a_saved_circuit() -> void:
+	Lib.defs["tst_a"] = {"parts": [{"id": "0", "type": "source", "name": "A", "pos": [0, 0], "rot": 0}, {"id": "1", "type": "output", "name": "Q", "pos": [100, 0], "rot": 0}], "wires": [["0", "out", "1", "in"]]}
+	Mobile.override = 1
+	var main := _spawn_main()
+	main._rebuild_custom_palette()
+	var row: Node = null
+	for r in main._custom_box.get_children():
+		if r.has_meta("def_name") and r.get_meta("def_name") == "tst_a":
+			row = r
+	check(row != null, "the saved circuit is in the list")
+	main._text_entry("tst_a", func(v):
+		main.rename_saved("tst_a", str(v), false))
+	check(main._edit != null, "a name box opens for it")
+	main._edit.text = "tst_b"
+	main._finish_rename(true)
+	check(Lib.defs.has("tst_b") and not Lib.defs.has("tst_a"), "the circuit is renamed")
+	Lib.defs.erase("tst_b")
 	main.free()
 	Mobile.override = -1

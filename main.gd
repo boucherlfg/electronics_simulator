@@ -53,6 +53,7 @@ var _is_new := false
 var _counters := {}
 var _edit: Control = null
 var _editing: Node2D = null
+var _edit_cb: Callable = Callable()   # touch: what to do with the text of the top bar when it is finished
 var _web_edit: Callable = Callable()   # touch in the browser: what to do with the text typed in the page's own box
 var _edit_wrap: Control = null     # touch: the bar holding the text box and its Done button
 var _mobile := false             # touch layout (phones and tablets)
@@ -397,12 +398,7 @@ func _build_mobile_ui() -> void:
 	menu.add_child(mrow)
 	_icon(mrow, "save", "Save as component", func():
 		menu.visible = false
-		_update_save_scope()
-		_save_dialog.visible = true
-		var ne: LineEdit = _save_dialog.find_child("NameEdit", true, false)
-		ne.grab_focus()
-		if ne.has_meta("type_name"):
-			ne.get_meta("type_name").call())
+		_mobile_save())
 	_icon(mrow, "clear", "Clear the grid", func():
 		menu.visible = false
 		_clear_grid())
@@ -550,6 +546,7 @@ func _fill_palette(parent: Control, entries: Array) -> void:
 		_style_button(header, true)
 		header.button_down.connect(_palette_press.bind("folder:" + e.path, wrapper))
 		header.gui_input.connect(_palette_right_click.bind(e.path, true, wrapper))
+		_palette_hold(header, e.path, true)
 		wrapper.add_child(header)
 		var inner := VBoxContainer.new()
 		wrapper.add_child(_make_flyout(header, inner, open))
@@ -566,6 +563,7 @@ func _item_row(def_name: String, label: String) -> Control:
 	_style_button(b, true)
 	b.button_down.connect(_palette_press.bind("custom:" + def_name, row))
 	b.gui_input.connect(_palette_right_click.bind(def_name, false, row))
+	_palette_hold(b, def_name, false)
 	row.add_child(b)
 	row.add_child(_small_button("x", "Remove from the component list", false, func():
 		var err := Lib.remove_def(def_name)
@@ -576,6 +574,23 @@ func _item_row(def_name: String, label: String) -> Control:
 	return row
 
 ## Right-click on a palette entry: rename it in place (the full path is editable, so "/" moves it).
+## Touch: holding a saved circuit or folder in the parts list renames it (the right-click of a mouse).
+func _palette_hold(button: Button, path: String, is_folder: bool) -> void:
+	if not _mobile:
+		return
+	button.button_down.connect(func():
+		await get_tree().create_timer(LONG_PRESS_MS / 1000.0).timeout
+		if is_instance_valid(button) and button.button_pressed and not _pal_reordered:
+			Mobile.buzz(40)
+			_pal_type = ""   # the release that follows must not place the part
+			_pal_row = null
+			_text_entry(path, func(v):
+				if v == null:
+					return
+				var err := rename_saved(path, str(v), is_folder)
+				if err != "":
+					_toast(err)))
+
 func _palette_right_click(event: InputEvent, path: String, is_folder: bool, row: Control) -> void:
 	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT):
 		return
@@ -1652,6 +1667,72 @@ func _web_text(initial: String, multiline: bool, on_text: Callable) -> void:
 	_web_edit = on_text
 	Mobile.begin_edit(initial, multiline)
 
+## Touch: one line of text typed the same way everywhere (the browser's own box, or a bar at the
+## top). `on_text` gets the text, or null if cancelled.
+func _text_entry(initial: String, on_text: Callable) -> void:
+	if Mobile.web_edit_available():
+		_web_text(initial, false, on_text)
+		return
+	_finish_rename(false)
+	var le := LineEdit.new()
+	le.text = initial
+	_edit = le
+	_edit_cb = on_text
+	_mount_editor_on_top(le)
+	le.grab_focus()
+	le.select_all()
+	le.text_submitted.connect(func(_t): _finish_rename(true))
+
+## Touch: saving is just a name. Nothing to fill in; refusals are toasts; replacing asks first.
+func _mobile_save() -> void:
+	var err := Lib.validate(_save_parts(), "x")
+	if err != "":
+		_toast(err)
+		return
+	_text_entry("", func(v):
+		if v == null:
+			return
+		var name := Lib.normalize_name(str(v))
+		if name == "":
+			_toast("Give the component a name.")
+		elif Lib.defs.has(name):
+			_confirm("Replace '%s'?" % name, "Replace", func(): _do_mobile_save(name))
+		else:
+			_do_mobile_save(name))
+
+func _do_mobile_save(name: String) -> void:
+	var err := _save_component(name)
+	if err != "":
+		_toast(err)
+
+## A small question bar at the top with a confirming button and Cancel.
+func _confirm(question: String, ok_text: String, on_ok: Callable) -> void:
+	var bar := PanelContainer.new()
+	$UI.add_child(bar)
+	bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE, Control.PRESET_MODE_MINSIZE, 6)
+	bar.z_index = 50
+	var row := HBoxContainer.new()
+	bar.add_child(row)
+	var l := Label.new()
+	l.text = question
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(l)
+	var ok := Button.new()
+	ok.text = ok_text
+	ok.focus_mode = Control.FOCUS_NONE
+	_style_button(ok, true)
+	row.add_child(ok)
+	var no := Button.new()
+	no.text = "Cancel"
+	no.focus_mode = Control.FOCUS_NONE
+	_style_button(no, true)
+	row.add_child(no)
+	ok.pressed.connect(func():
+		bar.queue_free()
+		on_ok.call())
+	no.pressed.connect(func(): bar.queue_free())
+
 func _poll_web_edit() -> void:
 	if not _web_edit.is_valid():
 		return
@@ -1744,6 +1825,12 @@ func _finish_rename(apply: bool) -> void:
 	if _edit_wrap != null and is_instance_valid(_edit_wrap):
 		_edit_wrap.queue_free()
 	_edit_wrap = null
+	if _edit_cb.is_valid():
+		var cb := _edit_cb
+		_edit_cb = Callable()
+		e.queue_free()
+		cb.call(e.text if apply else null)
+		return
 	if apply and is_instance_valid(_editing):
 		var changed: bool = _editing.label_name != e.text
 		_editing.label_name = e.text
@@ -1764,6 +1851,8 @@ func _clear_grid() -> void:
 	_commit()
 
 func _build_save_dialog() -> void:
+	if _mobile:
+		return   # touch saves by typing just a name, like a rename (see _mobile_save)
 	var center := CenterContainer.new()
 	center.visible = false
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1803,19 +1892,6 @@ func _build_save_dialog() -> void:
 	hint.add_theme_color_override("font_color", Color(1.0, 0.75, 0.3))
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(hint)
-	if _mobile:
-		name_edit.virtual_keyboard_enabled = false
-		var type_name := func():
-			if Mobile.web_edit_available():
-				_web_text(name_edit.text, false, func(v):
-					if v != null:
-						name_edit.text = str(v)
-						name_edit.text_changed.emit(name_edit.text)
-					name_edit.release_focus())
-		name_edit.set_meta("type_name", type_name)
-		name_edit.gui_input.connect(func(ev):
-			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
-				type_name.call())
 	name_edit.text_changed.connect(func(t):
 		var n := Lib.normalize_name(t)
 		hint.text = _replace_hint(n))
