@@ -3269,3 +3269,26 @@ func test_touch_text_entry_and_dialogs() -> void:
 	Mobile.override = -1
 	Mobile.buzz()   # must not error off touch devices
 	check(true, "buzz is harmless off touch devices")
+
+func test_touch_parts_menu_closes_like_a_context_menu() -> void:
+	Mobile.override = 1
+	var main := _spawn_main()
+	main._parts_btn.tap.emit()
+	check(main._palette.visible, "the menu opens")
+	_touch_mouse(main, true, Vector2(500, 200))   # a tap on the grid, outside the menu
+	_touch_mouse(main, false, Vector2(500, 200))
+	check(not main._palette.visible and not main._parts_btn.active, "tapping outside closes it")
+	main._parts_btn.tap.emit()
+	_touch_mouse(main, true, main._palette.get_global_rect().get_center())   # inside the menu: stays
+	check(main._palette.visible, "tapping inside keeps it open")
+	_touch_mouse(main, false, main._palette.get_global_rect().get_center())
+	main._parts_btn.tap.emit()
+	main._parts_btn.tap.emit()
+	check(main._palette.visible, "the Parts icon still toggles it")
+	main._palette_press("source", null)
+	main._pal_type = "source"
+	main._on_palette_down("source")
+	main._close_parts_menu()
+	check(not main._palette.visible, "choosing a part by dragging it out closes the menu")
+	main.free()
+	Mobile.override = -1

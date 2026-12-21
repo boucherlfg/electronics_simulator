@@ -693,6 +693,7 @@ func _palette_motion() -> void:
 			_commit_palette_order()
 		_pal_row = null
 		_on_palette_down(t)
+		_close_parts_menu()   # dragged out onto the grid: the menu is done
 	elif _pal_row != null:
 		_reorder_pressed_row(m.y)
 
@@ -988,12 +989,19 @@ func _place_tapped(type: String) -> void:
 	if s != null:
 		Mobile.buzz(25)
 		_commit()
-		if _parts_btn != null:
-			_parts_btn.active = false
-		_palette.visible = false
-		for f in _flyouts:
-			if is_instance_valid(f.panel):
-				f.panel.visible = false
+		_close_parts_menu()
+
+## Touch: the parts list behaves like a context menu: it closes after a choice, and when you
+## touch anything outside it.
+func _close_parts_menu() -> void:
+	if not _mobile or _palette == null:
+		return
+	if _parts_btn != null:
+		_parts_btn.active = false
+	_palette.visible = false
+	for f in _flyouts:
+		if is_instance_valid(f.panel):
+			f.panel.visible = false
 
 func _begin_drag(s: Node2D, offset: Vector2, is_new: bool, screen := Vector2.INF) -> void:
 	_dragged = s
@@ -1002,8 +1010,10 @@ func _begin_drag(s: Node2D, offset: Vector2, is_new: bool, screen := Vector2.INF
 	_moved = is_new
 	_press_screen = screen if screen != Vector2.INF else get_viewport().get_mouse_position()
 
-func _over_palette() -> bool:
-	var mouse := get_viewport().get_mouse_position()
+func _over_palette(at := Vector2.INF) -> bool:
+	var mouse := get_viewport().get_mouse_position() if at == Vector2.INF else at
+	if not _palette.visible:
+		return false
 	if _palette.get_global_rect().grow(8).has_point(mouse):
 		return true
 	for f in _flyouts:
@@ -1571,6 +1581,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 # _input runs before the GUI, so drag motion/release work even over the palette.
 func _input(event: InputEvent) -> void:
+	if _mobile and _palette.visible and event is InputEventMouseButton and event.pressed \
+			and event.button_index == MOUSE_BUTTON_LEFT and _pal_type == "":
+		var on_parts_icon: bool = _parts_btn != null and _parts_btn.get_global_rect().has_point(event.position)
+		if not on_parts_icon and not _over_palette(event.position):
+			_close_parts_menu()   # a tap outside the menu closes it
 	if $Camera.pinching:
 		if _dragged != null or _boxing or _panning or not _wires.preview.is_empty():
 			_cancel_touch_action()
