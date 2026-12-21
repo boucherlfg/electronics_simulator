@@ -3092,3 +3092,106 @@ func test_compact_clip_keeps_saved_circuits_values_and_odd_positions() -> void:
 	var wire_ok: bool = Lib.defs["OUTER"].wires[0][0] == Lib.defs["OUTER"].parts[0].id and Lib.defs["OUTER"].wires[0][2] == Lib.defs["OUTER"].parts[1].id
 	check(wire_ok, "wires still join the right parts after the ids are renumbered")
 	check(Lib.clip_from_text("esim2:AAAA").err != "" and Lib.clip_from_text("esim2:@@@").err != "", "damaged compact text is rejected")
+
+const Mobile := preload("res://mobile.gd")
+
+func _touch_mouse(main: Node, pressed: bool, pos: Vector2, motion := false, rel := Vector2.ZERO) -> void:
+	if motion:
+		var m := InputEventMouseMotion.new()
+		m.position = pos
+		m.relative = rel
+		main._input(m)
+		return
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = pressed
+	e.position = pos
+	if pressed:
+		main._unhandled_input(e)
+	main._input(e)
+
+func test_mobile_override_and_toolbar() -> void:
+	check(Mobile.active() == false or Mobile.override == -1, "desktop is detected by default in tests")
+	Mobile.override = 1
+	check(Mobile.active(), "override forces the touch layout")
+	var main := _spawn_main()
+	check(main._mobile and main._tb_wire != null and main._select_btn != null and main._parts_btn != null, "touch toolbar is built")
+	main.free()
+	Mobile.override = 0
+	check(not Mobile.active(), "override can force the desktop layout")
+	Mobile.override = -1
+
+func test_touch_pinch_and_one_finger_pan() -> void:
+	Mobile.override = 1
+	var main := _spawn_main()
+	var cam: Camera2D = main.get_node("Camera")
+	cam.position = Vector2.ZERO
+	cam.zoom = Vector2.ONE
+	var t := func(i: int, p: bool, pos: Vector2) -> void:
+		var e := InputEventScreenTouch.new()
+		e.index = i
+		e.pressed = p
+		e.position = pos
+		main._input(e)
+		cam._unhandled_input(e)
+	var d := func(i: int, pos: Vector2) -> void:
+		var e := InputEventScreenDrag.new()
+		e.index = i
+		e.position = pos
+		cam._unhandled_input(e)
+	t.call(0, true, Vector2(300, 300))
+	t.call(1, true, Vector2(400, 300))
+	check(cam.pinching, "two fingers pinch")
+	d.call(1, Vector2(500, 300))
+	check(cam.zoom.x > 1.0, "spreading the fingers zooms in")
+	t.call(1, false, Vector2(500, 300))
+	t.call(0, false, Vector2(300, 300))
+	check(not cam.pinching, "lifting all fingers ends the pinch")
+	# one finger on empty space pans
+	cam.position = Vector2.ZERO
+	cam.zoom = Vector2.ONE
+	var far := Vector2(900, 650)
+	_touch_mouse(main, true, far)
+	check(main._panning and not main._boxing, "touching empty space starts a pan, not a selection box")
+	_touch_mouse(main, true, far + Vector2(50, 0), true, Vector2(50, 0))
+	_touch_mouse(main, false, far + Vector2(50, 0))
+	check(cam.position.x < 0.0 and not main._panning, "dragging moves the grid")
+	# a tap clears the selection
+	var g := Lib.make("source")
+	g.position = Vector2(0, 0)
+	main.add_child(g)
+	main._select_only(g)
+	_touch_mouse(main, true, far)
+	_touch_mouse(main, false, far)
+	check(main._sel.is_empty(), "tapping empty space deselects")
+	# select mode draws a box instead of panning
+	main._select_mode = true
+	_touch_mouse(main, true, far)
+	check(main._boxing and not main._panning, "select mode draws a rectangle")
+	_touch_mouse(main, false, far)
+	main.free()
+	Mobile.override = -1
+
+func test_touch_long_press_renames_a_part() -> void:
+	Mobile.override = 1
+	var main := _spawn_main()
+	var g := Lib.make("source")
+	g.label_name = "S"
+	g.position = Vector2(300, 300)
+	main.add_child(g)
+	var pos: Vector2 = main.get_canvas_transform() * g.position
+	_touch_mouse(main, true, pos)
+	check(main._lp_comp == g, "holding a part arms the long press")
+	main._lp_start -= main.LONG_PRESS_MS + 10
+	main._check_long_press()
+	check(main._edit != null and main._editing == g and main._dragged == null, "long press starts a rename")
+	main._finish_rename(false)
+	# moving cancels it
+	_touch_mouse(main, true, pos)
+	_touch_mouse(main, true, pos + Vector2(40, 0), true, Vector2(40, 0))
+	main._lp_start -= main.LONG_PRESS_MS + 10
+	main._check_long_press()
+	check(main._edit == null, "dragging a part is not a long press")
+	_touch_mouse(main, false, pos + Vector2(40, 0))
+	main.free()
+	Mobile.override = -1

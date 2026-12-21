@@ -3,6 +3,7 @@ extends Node2D
 const Lib := preload("res://lib.gd")
 const Log := preload("res://log.gd")
 const HelpText := preload("res://help_text.gd")
+const Mobile := preload("res://mobile.gd")
 const CELL := 20.0
 const CLICK_SLOP := 4.0   # screen px of movement still counted as a click
 
@@ -52,8 +53,20 @@ var _is_new := false
 var _counters := {}
 var _edit: Control = null
 var _editing: Node2D = null
+var _mobile := false             # touch layout (phones and tablets)
+var _select_mode := false        # touch: a drag on empty space draws a selection rectangle instead of panning
+var _panning := false            # touch: one finger is dragging the empty grid
+var _lp_comp: Node2D = null      # touch: part being held for a long press (rename)
+var _lp_start := 0
+var _select_btn: Button = null
+var _tb_wire: Button = null
+var _parts_btn: Button = null
+const LONG_PRESS_MS := 550
 
 func _ready() -> void:
+	_mobile = Mobile.active()
+	if _mobile:
+		Mobile.apply_scale(get_window())
 	_wires = Node2D.new()
 	_wires.set_script(preload("res://wires.gd"))
 	add_child(_wires)
@@ -104,10 +117,10 @@ func _style_button(b: Button) -> void:
 		sb.border_color = Color(1.0, 0.2, 0.2)
 		sb.set_border_width_all(2)
 		sb.set_corner_radius_all(4)
-		sb.content_margin_left = 10.0
-		sb.content_margin_right = 10.0
-		sb.content_margin_top = 4.0
-		sb.content_margin_bottom = 4.0
+		sb.content_margin_left = 14.0 if _mobile else 10.0
+		sb.content_margin_right = 14.0 if _mobile else 10.0
+		sb.content_margin_top = 10.0 if _mobile else 4.0
+		sb.content_margin_bottom = 10.0 if _mobile else 4.0
 		b.add_theme_stylebox_override(state, sb)
 
 func _build_info() -> void:
@@ -162,7 +175,19 @@ func _build_sim_bar() -> void:
 	panel.offset_top = -10.0
 	panel.offset_bottom = -10.0
 	var row := HBoxContainer.new()
-	panel.add_child(row)
+	if _mobile:
+		# one row of buttons that scrolls sideways when it is wider than the screen
+		panel.anchor_right = 1.0
+		panel.offset_right = -10.0
+		var sc := ScrollContainer.new()
+		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		sc.custom_minimum_size = Vector2(0, 56)
+		panel.add_child(sc)
+		sc.add_child(row)
+		_build_touch_tools(row)
+	else:
+		panel.add_child(row)
 
 	var run := Button.new()
 	run.text = "Pause"
@@ -246,7 +271,64 @@ func _build_sim_bar() -> void:
 	_sim_refresh = refresh
 	refresh.call()
 
+## Touch tool bar: what the keyboard does on a computer.
+func _build_touch_tools(row: HBoxContainer) -> void:
+	_parts_btn = _tool_button(row, "Parts", "Show or hide the parts list", true, func(on): _palette.visible = on)
+	_palette.visible = false
+	_select_btn = _tool_button(row, "Select", "Select several parts: drag on empty space to draw a rectangle, tap parts to add them", true, func(on): _select_mode = on)
+	_tb_wire = _tool_button(row, "Wire", "Draw wires from anywhere", true, func(on): _set_wire_mode(on))
+	_tool_button(row, "Rotate", "Turn the selected parts", false, func(_o): _for_selection("rotate"))
+	_tool_button(row, "Copy", "Copy the selection", false, func(_o): if _need_selection(): _copy_selection())
+	_tool_button(row, "Cut", "Cut the selection", false, func(_o): if _need_selection(): _cut_selection())
+	_tool_button(row, "Paste", "Paste", false, func(_o): _paste_from_system(_screen_center_world()))
+	_tool_button(row, "Dup", "Duplicate the selection", false, func(_o): if _need_selection(): _duplicate_selection())
+	_tool_button(row, "Delete", "Delete the selection", false, func(_o): _touch_delete())
+	_tool_button(row, "Explode", "Replace the selected saved parts by what is inside them", false, func(_o): _for_selection("decompose"))
+
+func _tool_button(row: HBoxContainer, text: String, tip: String, toggle: bool, on_press: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.toggle_mode = toggle
+	_style_button(b)
+	if toggle:
+		b.toggled.connect(on_press)
+	else:
+		b.pressed.connect(func(): on_press.call(false))
+	row.add_child(b)
+	return b
+
+func _need_selection() -> bool:
+	if _sel.is_empty():
+		_toast("Select a part first", Color(1, 0.85, 0.4), false)
+		return false
+	return true
+
+func _for_selection(what: String) -> void:
+	if not _need_selection():
+		return
+	if what == "rotate":
+		for c in _sel.duplicate():
+			c.rotate_cw()
+		_commit()
+	elif what == "decompose":
+		for c in _sel.duplicate():
+			if c.type_id.begins_with("custom:"):
+				_sel.erase(c)
+				_decompose(c)
+
+func _touch_delete() -> void:
+	if _sel.is_empty() and _wires.selected.is_empty():
+		_toast("Select a part or a wire first", Color(1, 0.85, 0.4), false)
+		return
+	_delete_selection()
+
+func _screen_center_world() -> Vector2:
+	return get_canvas_transform().affine_inverse() * (get_viewport().get_visible_rect().size / 2.0)
+
 func _process(_delta: float) -> void:
+	_check_long_press()
 	Log.clock = "tick %d" % _wires.tick
 	_poll_acc += _delta
 	if _poll_acc >= 0.3:
@@ -725,12 +807,12 @@ func _on_palette_down(type: String) -> void:
 	_select_only(s)
 	_begin_drag(s, Vector2.ZERO, true)
 
-func _begin_drag(s: Node2D, offset: Vector2, is_new: bool) -> void:
+func _begin_drag(s: Node2D, offset: Vector2, is_new: bool, screen := Vector2.INF) -> void:
 	_dragged = s
 	_grab_offset = offset
 	_is_new = is_new
 	_moved = is_new
-	_press_screen = get_viewport().get_mouse_position()
+	_press_screen = screen if screen != Vector2.INF else get_viewport().get_mouse_position()
 
 func _over_palette() -> bool:
 	var mouse := get_viewport().get_mouse_position()
@@ -1113,6 +1195,8 @@ func _end_wire(wp: Vector2) -> void:
 
 func _set_wire_mode(on: bool) -> void:
 	_wire_mode = on
+	if _tb_wire != null:
+		_tb_wire.set_pressed_no_signal(on)
 	Input.set_default_cursor_shape(Input.CURSOR_CROSS if on else Input.CURSOR_ARROW)
 	if _wire_btn != null:
 		_wire_btn.set_pressed_no_signal(on)
@@ -1124,6 +1208,41 @@ func _top_component_at(wp: Vector2) -> Node2D:
 		if c.is_in_group("components") and c.hit(wp):
 			return c
 	return null
+
+## World position of a mouse/touch event (events carry their own position, so this also works
+## for the mouse emulated from a finger and for tests).
+func _ev_world(event: InputEventMouse) -> Vector2:
+	return get_canvas_transform().affine_inverse() * event.position
+
+## Touch: cancel whatever one finger had started (a second finger landed: that is a pinch).
+func _cancel_touch_action() -> void:
+	_dragged = null
+	_boxing = false
+	_overlay.active = false
+	_panning = false
+	_lp_comp = null
+	if not _wires.preview.is_empty():
+		_wires.preview = {}
+		var origin := _wire_origin_junction
+		_wire_origin_junction = null
+		if origin != null and is_instance_valid(origin):
+			if not _split_backup.is_empty() and _split_backup.junction == origin:
+				_wires.merge_split(_split_backup.orig, _split_backup.split, origin)
+			if not _wires.connections.any(func(c): return c.from == origin or c.to == origin) or not _split_backup.is_empty():
+				origin.queue_free()
+		_split_backup = {}
+
+## Touch: a part held still for a moment is renamed.
+func _check_long_press() -> void:
+	if _lp_comp == null:
+		return
+	if not is_instance_valid(_lp_comp) or _dragged != _lp_comp or _moved:
+		_lp_comp = null
+	elif Time.get_ticks_msec() - _lp_start >= LONG_PRESS_MS:
+		var c := _lp_comp
+		_lp_comp = null
+		_dragged = null
+		_start_rename(c)
 
 ## What R and E act on: the selection, or else the part under the mouse.
 func _targets() -> Array:
@@ -1183,8 +1302,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		get_viewport().gui_release_focus()   # e.g. leave the console text so shortcuts work on the grid again
-		var wp := get_global_mouse_position()
+		if $Camera.pinching:
+			return
+		var wp := _ev_world(event)
 		var ctrl: bool = event.ctrl_pressed or event.meta_pressed
+		if _mobile and _select_mode:
+			ctrl = true   # touch select mode: taps add to / remove from the selection
 		if event.double_click:   # double-click a note to edit its text
 			var hit_note := _top_component_at(wp)
 			if hit_note != null and hit_note.type_id == "note":
@@ -1206,7 +1329,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			if not _sel.has(comp):
 				_select_only(comp)
 			move_child(comp, -1)
-			_begin_drag(comp, comp.position - wp, false)
+			_begin_drag(comp, comp.position - wp, false, event.position)
+			if _mobile:
+				_lp_comp = comp
+				_lp_start = Time.get_ticks_msec()
 			return
 		var wire: Dictionary = _wires.wire_at(wp)
 		if not wire.is_empty():
@@ -1219,15 +1345,37 @@ func _unhandled_input(event: InputEvent) -> void:
 				_clear_selection()
 				_wires.selected = [wire]
 			return
+		if _mobile and not _select_mode:
+			_panning = true   # touch: dragging empty space pans; a plain tap clears the selection
+			_box_screen = event.position
+			_moved = false
+			return
 		# empty space: start a rubber-band selection
 		_boxing = true
 		_box_add = ctrl
 		_box_start = wp
-		_box_screen = get_viewport().get_mouse_position()
+		_box_screen = event.position
 		_overlay.rect = Rect2(wp, Vector2.ZERO)
 
 # _input runs before the GUI, so drag motion/release work even over the palette.
 func _input(event: InputEvent) -> void:
+	if $Camera.pinching:
+		if _dragged != null or _boxing or _panning or not _wires.preview.is_empty():
+			_cancel_touch_action()
+		return
+	if _lp_comp != null and (event is InputEventMouseButton and not event.pressed):
+		_lp_comp = null
+	if _panning:
+		if event is InputEventMouseMotion:
+			if not _moved and event.position.distance_to(_box_screen) > CLICK_SLOP:
+				_moved = true
+			if _moved:
+				$Camera.pan_by(event.relative)
+		elif event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			if not _moved:
+				_clear_selection()
+			_panning = false
+		return
 	if _pal_type != "":
 		if event is InputEventMouseMotion:
 			_palette_motion()
@@ -1235,15 +1383,15 @@ func _input(event: InputEvent) -> void:
 			_palette_release()
 	if not _wires.preview.is_empty():
 		if event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			_end_wire(get_global_mouse_position())
+			_end_wire(_ev_world(event))
 		return
 	if _boxing:
 		if event is InputEventMouseMotion:
-			var screen := get_viewport().get_mouse_position()
+			var screen: Vector2 = event.position
 			if not _overlay.active and screen.distance_to(_box_screen) > CLICK_SLOP:
 				_overlay.active = true
 			if _overlay.active:
-				_overlay.rect = Rect2(_box_start, get_global_mouse_position() - _box_start)
+				_overlay.rect = Rect2(_box_start, _ev_world(event) - _box_start)
 		elif event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			if _overlay.active:
 				_select_rect(_overlay.rect, _box_add)
@@ -1255,11 +1403,11 @@ func _input(event: InputEvent) -> void:
 	if _dragged == null:
 		return
 	if event is InputEventMouseMotion:
-		var screen := get_viewport().get_mouse_position()
+		var screen: Vector2 = event.position
 		if not _moved and screen.distance_to(_press_screen) > CLICK_SLOP:
 			_moved = true
 		if _moved:
-			var target := _snap(get_global_mouse_position() + _grab_offset)
+			var target := _snap(_ev_world(event) + _grab_offset)
 			_move_selected(target - _dragged.position)
 	elif event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if not _moved:
