@@ -3225,3 +3225,21 @@ func test_touch_tap_in_the_parts_list_places_a_part() -> void:
 	check(cs.size() == before + 2 and cs[0].position != cs[1].position, "a second tap doesn't land on top of the first")
 	main.free()
 	Mobile.override = -1
+
+func test_touch_targets_are_bigger_than_mouse_targets() -> void:
+	var probe := func(mobile: bool) -> Dictionary:
+		Mobile.override = 1 if mobile else 0
+		var main := _spawn_main()
+		var g := Lib.make("source")
+		g.position = Vector2(200, 200)
+		main.add_child(g)
+		var pin: Vector2 = g.pin_global("out")
+		var near: Dictionary = main._pin_at(pin + Vector2(14, 0))
+		var scale: float = main._wires.touch_scale
+		main.free()
+		return {"near": near, "scale": scale}
+	var d: Dictionary = probe.call(false)
+	var m: Dictionary = probe.call(true)
+	Mobile.override = -1
+	check(d.near.is_empty() and not m.near.is_empty(), "a finger 14 units off a pin still grabs it; a mouse doesn't")
+	check(m.scale > d.scale, "wires are easier to hit on touch")

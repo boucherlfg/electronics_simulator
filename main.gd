@@ -73,6 +73,8 @@ func _ready() -> void:
 	_wires = Node2D.new()
 	_wires.set_script(preload("res://wires.gd"))
 	add_child(_wires)
+	if _mobile:
+		_wires.touch_scale = 2.2
 	_overlay = Node2D.new()
 	_overlay.set_script(preload("res://overlay.gd"))
 	add_child(_overlay)
@@ -94,7 +96,7 @@ func _build_palette() -> void:
 	_palette_box = VBoxContainer.new()
 	if _mobile:
 		var sc := ScrollContainer.new()   # taller than the screen: scroll inside a fixed-height list
-		sc.custom_minimum_size = Vector2(200, 236)
+		sc.custom_minimum_size = Vector2(0, 236)
 		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		panel.add_child(sc)
 		_palette_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -118,7 +120,7 @@ func _build_palette() -> void:
 	_palette_box.add_child(_custom_box)
 	_rebuild_custom_palette()
 
-func _style_button(b: Button) -> void:
+func _style_button(b: Button, compact := false) -> void:
 	for state in ["normal", "hover", "pressed", "focus"]:
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = Color(0.18, 0.2, 0.25)
@@ -129,10 +131,11 @@ func _style_button(b: Button) -> void:
 		sb.border_color = Color(1.0, 0.2, 0.2)
 		sb.set_border_width_all(2)
 		sb.set_corner_radius_all(4)
-		sb.content_margin_left = 10.0 if _mobile else 10.0
-		sb.content_margin_right = 10.0 if _mobile else 10.0
-		sb.content_margin_top = 11.0 if _mobile else 4.0
-		sb.content_margin_bottom = 11.0 if _mobile else 4.0
+		sb.content_margin_left = 8.0 if (_mobile and compact) else 10.0
+		sb.content_margin_right = 8.0 if (_mobile and compact) else 10.0
+		var pad := 8.0 if compact else 11.0   # compact: the parts list
+		sb.content_margin_top = pad if _mobile else 4.0
+		sb.content_margin_bottom = pad if _mobile else 4.0
 		b.add_theme_stylebox_override(state, sb)
 
 func _build_info() -> void:
@@ -474,7 +477,7 @@ func _add_palette_button(text: String, type: String, tip := "Drag out onto the g
 	var b := Button.new()
 	b.text = text
 	b.tooltip_text = tip
-	_style_button(b)
+	_style_button(b, true)
 	b.button_down.connect(_palette_press.bind(type, null))
 	(parent if parent != null else _palette_box).add_child(b)
 
@@ -484,7 +487,7 @@ func _build_io_folder() -> void:
 	var header := Button.new()
 	header.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	header.tooltip_text = "Inputs and outputs. Click to open or close"
-	_style_button(header)
+	_style_button(header, true)
 	wrapper.add_child(header)
 	var inner := VBoxContainer.new()
 	var margin := _make_flyout(header, inner, true)
@@ -528,7 +531,7 @@ func _fill_palette(parent: Control, entries: Array) -> void:
 		header.text = e.label + "  >"
 		header.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		header.tooltip_text = "Click to open or close; drag up or down to reorder; right-click to rename"
-		_style_button(header)
+		_style_button(header, true)
 		header.button_down.connect(_palette_press.bind("folder:" + e.path, wrapper))
 		header.gui_input.connect(_palette_right_click.bind(e.path, true, wrapper))
 		wrapper.add_child(header)
@@ -544,7 +547,7 @@ func _item_row(def_name: String, label: String) -> Control:
 	b.text = label
 	b.tooltip_text = "%s\nDrag out to place it; drag up or down inside the list to reorder; right-click to rename" % def_name
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_style_button(b)
+	_style_button(b, true)
 	b.button_down.connect(_palette_press.bind("custom:" + def_name, row))
 	b.gui_input.connect(_palette_right_click.bind(def_name, false, row))
 	row.add_child(b)
@@ -724,7 +727,7 @@ func _small_button(text: String, tip: String, disabled: bool, on_press: Callable
 	x.tooltip_text = tip
 	x.disabled = disabled
 	x.focus_mode = Control.FOCUS_NONE
-	_style_button(x)
+	_style_button(x, true)
 	x.pressed.connect(on_press)
 	return x
 
@@ -912,12 +915,19 @@ func _decompose(c: Node2D) -> void:
 func _pin_at(wp: Vector2, include_junctions := false) -> Dictionary:
 	var kids := get_children()
 	kids.reverse()
+	var reach := PIN_RADIUS
+	if _mobile:   # a fingertip is wide: reach about 20 screen pixels, and take the nearest pin
+		reach = clampf(20.0 / get_canvas_transform().x.x, 16.0, 30.0)
+	var best := reach + 0.001
+	var found := {}
 	for c in kids:
 		if c.is_in_group("components") and (include_junctions or c.type_id != "junction"):
 			for pin_name in c.pins():
-				if c.pin_global(pin_name).distance_to(wp) <= PIN_RADIUS:
-					return {"comp": c, "pin": pin_name}
-	return {}
+				var d: float = c.pin_global(pin_name).distance_to(wp)
+				if d <= reach and d < best:
+					best = d
+					found = {"comp": c, "pin": pin_name}
+	return found
 
 func _snap(p: Vector2) -> Vector2:
 	return (p / CELL).round() * CELL

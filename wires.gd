@@ -8,6 +8,7 @@ const Log := preload("res://log.gd")
 
 const CELL := 20.0
 const HOVER_DIST := 10.0
+var touch_scale := 1.0   # >1 on touch screens: a finger is less exact than a mouse
 
 var connections: Array = []
 var hint: Dictionary = {}      # what a wire being drawn would attach to (see main._wire_hint)
@@ -132,7 +133,7 @@ func _dist_to_wire(p: Vector2, pts: PackedVector2Array) -> float:
 
 ## The connection under a world position, or {} if none.
 func wire_at(wp: Vector2) -> Dictionary:
-	var best := HOVER_DIST / get_canvas_transform().x.x
+	var best := HOVER_DIST * touch_scale / get_canvas_transform().x.x
 	var found := {}
 	for c in connections:
 		var d := _dist_to_wire(wp, _wire_points(c))
