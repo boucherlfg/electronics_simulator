@@ -53,6 +53,7 @@ var _is_new := false
 var _counters := {}
 var _edit: Control = null
 var _editing: Node2D = null
+var _edit_wrap: Control = null     # touch: the bar holding the text box and its Done button
 var _mobile := false             # touch layout (phones and tablets)
 var _select_mode := false        # touch: a drag on empty space draws a selection rectangle instead of panning
 var _panning := false            # touch: one finger is dragging the empty grid
@@ -166,6 +167,8 @@ func _build_info() -> void:
 	var fit := func():
 		var vp := get_viewport().get_visible_rect().size
 		tabs.custom_minimum_size = Vector2(clampf(vp.x - 40.0, 240.0, 640.0), clampf(vp.y - 140.0, 160.0, 600.0))
+		if _mobile:   # beside the tools (left) and edit icons (right), as tall as the screen allows
+			tabs.custom_minimum_size = Vector2(clampf(vp.x - 190.0, 200.0, 640.0), clampf(vp.y - 96.0, 120.0, 600.0))
 	fit.call()
 	get_viewport().size_changed.connect(fit)
 	_info_panel = panel
@@ -368,6 +371,9 @@ func _build_mobile_ui() -> void:
 	edit.offset_left = -98.0
 	edit.offset_right = -6.0
 	edit.offset_top = 58.0
+	_edit_btns["rename"] = _icon(edit, "rename", "Rename the selected part", func():
+		if _sel.size() == 1:
+			_start_rename(_sel[0]))
 	_edit_btns["rotate"] = _icon(edit, "rotate", "Rotate", func(): _for_selection("rotate"))
 	_edit_btns["copy"] = _icon(edit, "copy", "Copy", func(): _copy_selection())
 	_edit_btns["cut"] = _icon(edit, "cut", "Cut", func(): _cut_selection())
@@ -421,6 +427,7 @@ func _sync_touch_ui() -> void:
 	var any: bool = not _sel.is_empty() or not _wires.selected.is_empty()
 	var parts: bool = not _sel.is_empty()
 	var saved: bool = _sel.any(func(c): return c.type_id.begins_with("custom:"))
+	_edit_btns.rename.disabled = _sel.size() != 1
 	_edit_btns.rotate.disabled = not parts
 	_edit_btns.copy.disabled = not parts
 	_edit_btns.cut.disabled = not parts
@@ -665,6 +672,7 @@ func _toggle_folder(path: String) -> void:
 ## out of the palette -> place the part; up/down inside the palette -> reorder among its siblings;
 ## released without reordering -> a folder opens or closes.
 func _palette_press(type: String, row: Control) -> void:
+	Mobile.buzz()
 	_pal_type = type
 	_pal_row = row
 	_pal_reordered = false
@@ -732,6 +740,8 @@ func _small_button(text: String, tip: String, disabled: bool, on_press: Callable
 	x.disabled = disabled
 	x.focus_mode = Control.FOCUS_NONE
 	_style_button(x, true)
+	if _mobile:
+		x.custom_minimum_size.x = 64.0
 	x.pressed.connect(on_press)
 	return x
 
@@ -758,6 +768,12 @@ func _build_console() -> void:
 	panel.offset_right = -10.0
 	panel.offset_top = -330.0
 	panel.offset_bottom = -64.0
+	if _mobile:   # between the tools on the left and the edit icons on the right, above the bottom row
+		panel.anchor_top = 0.0
+		panel.offset_top = 6.0
+		panel.offset_left = 58.0
+		panel.offset_right = -104.0
+		panel.offset_bottom = -64.0
 	_console = panel
 	panel.visibility_changed.connect(_update_zoom_lock)
 	var col := VBoxContainer.new()
@@ -777,7 +793,7 @@ func _build_console() -> void:
 	_console_text.editable = false
 	_console_text.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	_console_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_console_text.custom_minimum_size = Vector2(0, 200)
+	_console_text.custom_minimum_size = Vector2(0, 80 if _mobile else 200)
 	_console_text.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92))
 	_console_text.add_theme_color_override("font_readonly_color", Color(0.85, 0.88, 0.92))
 	col.add_child(_console_text)
@@ -965,6 +981,7 @@ func _place_tapped(type: String) -> void:
 		tries += 1
 	var s := _new_part(type, at)
 	if s != null:
+		Mobile.buzz(25)
 		_commit()
 		if _parts_btn != null:
 			_parts_btn.active = false
@@ -1359,6 +1376,8 @@ func _end_wire(wp: Vector2) -> void:
 			j.position = _snap(wp)
 		if j != null:
 			err = _wires.connect_pins(start, {"comp": j, "pin": "io"})
+	if err == "" and _mobile:
+		Mobile.buzz(25)   # the wire snapped on
 	if err != "":
 		_toast(err)
 	elif _wires.warning != "":
@@ -1424,6 +1443,7 @@ func _check_long_press() -> void:
 	if not is_instance_valid(_lp_comp) or _dragged != _lp_comp or _moved:
 		_lp_comp = null
 	elif Time.get_ticks_msec() - _lp_start >= LONG_PRESS_MS:
+		Mobile.buzz(40)
 		var c := _lp_comp
 		_lp_comp = null
 		_dragged = null
@@ -1502,6 +1522,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			var free_draw: bool = event.shift_pressed or _wire_mode   # Shift or Wire mode: wires from anywhere
 			var pin := _pin_at(wp, free_draw)
 			if not pin.is_empty():
+				Mobile.buzz()
 				_wires.preview = pin
 				return
 			if free_draw and _start_free_wire(wp):
@@ -1515,6 +1536,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_select_only(comp)
 			move_child(comp, -1)
 			_begin_drag(comp, comp.position - wp, false, event.position)
+			Mobile.buzz()
 			if _mobile:
 				_lp_comp = comp
 				_lp_start = Time.get_ticks_msec()
@@ -1615,7 +1637,10 @@ func _start_rename(s: Node2D) -> void:
 	_edit.custom_minimum_size = Vector2(140, 0)
 	var screen: Vector2 = get_canvas_transform() * s.position
 	_edit.position = screen + Vector2(-70, -60)
-	$UI.add_child(_edit)
+	if _mobile:
+		_mount_editor_on_top(_edit)
+	else:
+		$UI.add_child(_edit)
 	_edit.grab_focus()
 	_edit.select_all()
 	_edit.text_submitted.connect(func(_t): _finish_rename(true))
@@ -1629,7 +1654,11 @@ func _start_note_edit(s: Node2D) -> void:
 	t.size = Vector2(260, 110)
 	var screen: Vector2 = get_canvas_transform() * s.position
 	t.position = screen + Vector2(-130, 30)
-	$UI.add_child(t)
+	if _mobile:
+		t.custom_minimum_size = Vector2(300, 80)
+		_mount_editor_on_top(t)
+	else:
+		$UI.add_child(t)
 	_edit = t
 	t.grab_focus()
 	t.select_all()
@@ -1643,11 +1672,34 @@ func _start_note_edit(s: Node2D) -> void:
 				get_viewport().set_input_as_handled())
 	t.focus_exited.connect(func(): _finish_rename(true))
 
+## Touch: the text box goes in a bar at the top of the screen (the phone keyboard covers the bottom)
+## with a Done button, since there is no Enter or Ctrl+Enter to finish with.
+func _mount_editor_on_top(e: Control) -> void:
+	var bar := PanelContainer.new()
+	$UI.add_child(bar)
+	bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	bar.offset_top = 6.0
+	var row := HBoxContainer.new()
+	bar.add_child(row)
+	e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(e)
+	var done := Button.new()
+	done.text = "Done"
+	done.focus_mode = Control.FOCUS_NONE
+	_style_button(done, true)
+	row.add_child(done)
+	done.pressed.connect(func(): _finish_rename(true))
+	_edit_wrap = bar
+
 func _finish_rename(apply: bool) -> void:
 	if _edit == null:
 		return
 	var e := _edit
 	_edit = null
+	if _edit_wrap != null and is_instance_valid(_edit_wrap):
+		_edit_wrap.queue_free()
+	_edit_wrap = null
 	if apply and is_instance_valid(_editing):
 		var changed: bool = _editing.label_name != e.text
 		_editing.label_name = e.text
@@ -1668,7 +1720,7 @@ func _clear_grid() -> void:
 	_commit()
 
 func _build_save_dialog() -> void:
-	var center := CenterContainer.new()
+	var center: Container = VBoxContainer.new() if _mobile else CenterContainer.new()   # touch: pinned to the top, above the keyboard
 	center.visible = false
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	$UI.add_child(center)
@@ -1682,27 +1734,38 @@ func _build_save_dialog() -> void:
 	bg.set_content_margin_all(14)
 	panel.add_theme_stylebox_override("panel", bg)
 	center.add_child(panel)
+	if _mobile:
+		panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		bg.set_content_margin_all(8)
 	_save_dialog = center
 	var col := VBoxContainer.new()
 	panel.add_child(col)
+	if _mobile:
+		col.custom_minimum_size = Vector2(380, 0)   # fixed width so the long lines wrap instead of running off the screen
 	var title := Label.new()
 	title.text = "Save the circuit as a component.\nSources become inputs, output pins become outputs.\nUse / in the name to put it in a folder. An existing name is replaced."
+	if _mobile:
+		title.text = "Save as component (/ makes folders)"
 	col.add_child(title)
 	_save_scope = Label.new()
+	_save_scope.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(_save_scope)
 	var name_edit := LineEdit.new()
 	name_edit.name = "NameEdit"
 	name_edit.placeholder_text = "Name (use / for folders, e.g. gates/and)"
 	name_edit.custom_minimum_size = Vector2(260, 0)
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_child(name_edit)
 	var hint := Label.new()
 	hint.add_theme_color_override("font_color", Color(1.0, 0.75, 0.3))
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(hint)
 	name_edit.text_changed.connect(func(t):
 		var n := Lib.normalize_name(t)
 		hint.text = _replace_hint(n))
 	var msg := Label.new()
 	msg.add_theme_color_override("font_color", Color(1, 0.4, 0.4))
+	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(msg)
 	var row := HBoxContainer.new()
 	col.add_child(row)

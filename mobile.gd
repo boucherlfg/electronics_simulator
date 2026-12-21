@@ -28,3 +28,8 @@ static func apply_scale(win: Window) -> void:
 		return
 	win.content_scale_size = SCALE_SIZE
 	win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+
+## A short buzz as feedback for a tap (phones that support it; elsewhere nothing happens).
+static func buzz(ms := 15) -> void:
+	if active():
+		Input.vibrate_handheld(ms)

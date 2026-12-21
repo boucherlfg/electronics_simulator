@@ -3243,3 +3243,28 @@ func test_touch_targets_are_bigger_than_mouse_targets() -> void:
 	Mobile.override = -1
 	check(d.near.is_empty() and not m.near.is_empty(), "a finger 14 units off a pin still grabs it; a mouse doesn't")
 	check(m.scale > d.scale, "wires are easier to hit on touch")
+
+func test_touch_text_entry_and_dialogs() -> void:
+	Mobile.override = 1
+	var main := _spawn_main()
+	var g := Lib.make("source")
+	g.label_name = "S"
+	g.position = Vector2(300, 300)
+	main.add_child(g)
+	main._process(0.0)
+	check(main._edit_btns.rename.disabled, "the rename icon needs a selected part")
+	main._select_only(g)
+	main._process(0.0)
+	check(not main._edit_btns.rename.disabled, "the rename icon works on one selected part")
+	main._edit_btns.rename.tap.emit()
+	check(main._edit != null and main._edit_wrap != null and main._edit.get_parent().get_parent() == main._edit_wrap, "the text box sits in the top bar with Done")
+	main._edit.text = "Q"
+	var done: Button = main._edit.get_parent().get_child(1)
+	done.pressed.emit()
+	check(g.label_name == "Q" and main._edit == null, "Done applies the new name")
+	check(not is_instance_valid(main._edit_wrap) or main._edit_wrap.is_queued_for_deletion(), "the bar goes away")
+	check(not (main._save_dialog is CenterContainer), "the save dialog is pinned to the top on touch, not centred")
+	main.free()
+	Mobile.override = -1
+	Mobile.buzz()   # must not error off touch devices
+	check(true, "buzz is harmless off touch devices")

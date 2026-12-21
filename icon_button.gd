@@ -2,6 +2,8 @@ extends Button
 ## A square touch button that draws a vector icon instead of a word. `tap` fires on a normal tap;
 ## holding it for a moment fires `held` instead (the name is shown, nothing happens).
 
+const Mobile := preload("res://mobile.gd")
+
 signal tap
 signal held
 
@@ -37,12 +39,14 @@ func _ready() -> void:
 func _process(_d: float) -> void:
 	if _down_at >= 0 and not _held and Time.get_ticks_msec() - _down_at >= HOLD_MS:
 		_held = true
+		Mobile.buzz(40)
 		held.emit()
 
 func _pressed() -> void:
 	if _held:
 		_held = false
 		return
+	Mobile.buzz()
 	tap.emit()
 
 func _draw() -> void:
@@ -131,6 +135,12 @@ func _glyph(c: Vector2, u: float, col: Color) -> void:
 			var s := u * 0.8
 			for p in [Vector2(-u, -u), Vector2(u - s, -u), Vector2(-u, u - s), Vector2(u - s, u - s)]:
 				draw_rect(Rect2(c + p, Vector2(s, s)), col, false, 2.0)
+		"rename":
+			_line(c + Vector2(-u, u), c + Vector2(u * 0.7, -u * 0.7), col)
+			_line(c + Vector2(-u * 0.6, u), c + Vector2(u, -u * 0.6), col)
+			_line(c + Vector2(-u, u), c + Vector2(-u * 0.6, u), col)
+			_line(c + Vector2(-u, u), c + Vector2(-u, u * 0.6), col)
+			_line(c + Vector2(u * 0.7, -u * 0.7), c + Vector2(u, -u * 0.6), col)
 		"info":
 			draw_circle(c + Vector2(0, -u * 0.75), 2.2, col)
 			_line(c + Vector2(0, -u * 0.2), c + Vector2(0, u), col)
