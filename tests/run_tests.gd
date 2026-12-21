@@ -1584,11 +1584,13 @@ func test_click_folder_opens_and_closes_it() -> void:
 	check(not wrapper.get_child(1).visible, "folders start closed")
 	main._palette_press("folder:f", wrapper)
 	main._palette_release()   # a click: pressed and released without reordering
+	main._process(0.0)   # the folder opens on the next frame
 	wrapper = main._custom_box.get_child(0)
 	check(wrapper.get_child(1).visible, "a click opens the folder")
 	check(wrapper.get_child(1).get_child(0).get_child_count() == 2, "it lists both circuits")
 	main._palette_press("folder:f", wrapper)
 	main._palette_release()
+	main._process(0.0)
 	check(not main._custom_box.get_child(0).get_child(1).visible, "another click closes it")
 	main.free()
 

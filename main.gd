@@ -53,6 +53,7 @@ var _is_new := false
 var _counters := {}
 var _edit: Control = null
 var _editing: Node2D = null
+var _pending_folder := ""            # a folder tapped in the parts list, opened on the next frame
 var _edit_cb: Callable = Callable()   # touch: what to do with the text of the top bar when it is finished
 var _web_edit: Callable = Callable()   # touch in the browser: what to do with the text typed in the page's own box
 var _edit_wrap: Control = null     # touch: the bar holding the text box and its Done button
@@ -467,6 +468,10 @@ func _screen_center_world() -> Vector2:
 func _process(_delta: float) -> void:
 	_check_long_press()
 	_poll_web_edit()
+	if _pending_folder != "":
+		var fp := _pending_folder
+		_pending_folder = ""
+		_toggle_folder(fp)
 	_sync_touch_ui()
 	Log.clock = "tick %d" % _wires.tick
 	_poll_acc += _delta
@@ -720,7 +725,7 @@ func _palette_release() -> void:
 	_pal_type = ""
 	_pal_row = null
 	if type.begins_with("folder:") and not was_reordered:
-		_toggle_folder(type.substr(7))
+		_pending_folder = type.substr(7)   # opened on the next frame: the release is still being delivered to this very button
 	elif _mobile and type != "" and not was_reordered:
 		_place_tapped(type)
 
