@@ -96,7 +96,7 @@ func _build_palette() -> void:
 	_palette_box = VBoxContainer.new()
 	if _mobile:
 		var sc := ScrollContainer.new()   # taller than the screen: scroll inside a fixed-height list
-		sc.custom_minimum_size = Vector2(0, 236)
+		sc.name = "PaletteScroll"
 		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		panel.add_child(sc)
 		_palette_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -133,7 +133,7 @@ func _style_button(b: Button, compact := false) -> void:
 		sb.set_corner_radius_all(4)
 		sb.content_margin_left = 8.0 if (_mobile and compact) else 10.0
 		sb.content_margin_right = 8.0 if (_mobile and compact) else 10.0
-		var pad := 8.0 if compact else 11.0   # compact: the parts list
+		var pad := 5.0 if compact else 11.0   # compact: the parts list
 		sb.content_margin_top = pad if _mobile else 4.0
 		sb.content_margin_bottom = pad if _mobile else 4.0
 		b.add_theme_stylebox_override(state, sb)
@@ -412,6 +412,10 @@ func _build_mobile_ui() -> void:
 
 ## Touch: grey out the edit icons that have nothing to act on.
 func _sync_touch_ui() -> void:
+	var sc := _palette.get_node_or_null("PaletteScroll") as ScrollContainer
+	if sc != null and _palette.visible:   # as tall as the list needs, scrolling only when it can't fit
+		var room := get_viewport().get_visible_rect().size.y - 78.0
+		sc.custom_minimum_size.y = minf(_palette_box.get_combined_minimum_size().y, room)
 	if _edit_btns.is_empty():
 		return
 	var any: bool = not _sel.is_empty() or not _wires.selected.is_empty()
