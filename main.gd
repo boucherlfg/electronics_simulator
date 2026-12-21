@@ -1655,7 +1655,7 @@ func _start_note_edit(s: Node2D) -> void:
 	var screen: Vector2 = get_canvas_transform() * s.position
 	t.position = screen + Vector2(-130, 30)
 	if _mobile:
-		t.custom_minimum_size = Vector2(300, 80)
+		t.custom_minimum_size = Vector2(0, 56)
 		_mount_editor_on_top(t)
 	else:
 		$UI.add_child(t)
@@ -1677,12 +1677,12 @@ func _start_note_edit(s: Node2D) -> void:
 func _mount_editor_on_top(e: Control) -> void:
 	var bar := PanelContainer.new()
 	$UI.add_child(bar)
-	bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	bar.offset_top = 6.0
+	bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE, Control.PRESET_MODE_MINSIZE, 6)   # full width, so the box has room
+	bar.z_index = 50
 	var row := HBoxContainer.new()
 	bar.add_child(row)
 	e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	e.custom_minimum_size.x = 120.0
 	row.add_child(e)
 	var done := Button.new()
 	done.text = "Done"

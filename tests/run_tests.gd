@@ -3258,6 +3258,7 @@ func test_touch_text_entry_and_dialogs() -> void:
 	check(not main._edit_btns.rename.disabled, "the rename icon works on one selected part")
 	main._edit_btns.rename.tap.emit()
 	check(main._edit != null and main._edit_wrap != null and main._edit.get_parent().get_parent() == main._edit_wrap, "the text box sits in the top bar with Done")
+	check(main._edit_wrap.anchor_left == 0.0 and main._edit_wrap.anchor_right == 1.0, "the text bar spans the full width at the top")
 	main._edit.text = "Q"
 	var done: Button = main._edit.get_parent().get_child(1)
 	done.pressed.emit()
