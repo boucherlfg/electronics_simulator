@@ -92,7 +92,15 @@ func _build_palette() -> void:
 	$UI.add_child(panel)
 	_palette = panel
 	_palette_box = VBoxContainer.new()
-	panel.add_child(_palette_box)
+	if _mobile:
+		var sc := ScrollContainer.new()   # taller than the screen: scroll inside a fixed-height list
+		sc.custom_minimum_size = Vector2(200, 236)
+		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		panel.add_child(sc)
+		_palette_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sc.add_child(_palette_box)
+	else:
+		panel.add_child(_palette_box)
 	_build_io_folder()
 	_add_palette_button("N-transistor", "ntrans", "A switch: joins its top and bottom pins while the gate is 1 (one tick after it changes). Drag out onto the grid to place it")
 	_add_palette_button("P-transistor", "ptrans", "A switch: joins its top and bottom pins while the gate is 0 (one tick after it changes). Drag out onto the grid to place it")
@@ -102,6 +110,7 @@ func _build_palette() -> void:
 	_wire_btn.toggle_mode = true
 	_wire_btn.tooltip_text = "Wire mode (W): drag on empty space or on a wire to draw a wire. Esc leaves it."
 	_wire_btn.focus_mode = Control.FOCUS_NONE
+	_wire_btn.visible = not _mobile   # touch has the Wire icon
 	_style_button(_wire_btn)
 	_wire_btn.toggled.connect(_set_wire_mode)
 	_palette_box.add_child(_wire_btn)
@@ -122,8 +131,8 @@ func _style_button(b: Button) -> void:
 		sb.set_corner_radius_all(4)
 		sb.content_margin_left = 10.0 if _mobile else 10.0
 		sb.content_margin_right = 10.0 if _mobile else 10.0
-		sb.content_margin_top = 7.0 if _mobile else 4.0
-		sb.content_margin_bottom = 7.0 if _mobile else 4.0
+		sb.content_margin_top = 11.0 if _mobile else 4.0
+		sb.content_margin_bottom = 11.0 if _mobile else 4.0
 		b.add_theme_stylebox_override(state, sb)
 
 func _build_info() -> void:
@@ -158,8 +167,8 @@ func _build_info() -> void:
 	get_viewport().size_changed.connect(fit)
 	_info_panel = panel
 	if _mobile:
-		panel.offset_left = -50.0   # clear of the edit strip; opened from the menu
-		panel.offset_right = -50.0
+		panel.offset_left = -104.0   # clear of the edit strip; opened from the menu
+		panel.offset_right = -104.0
 		panel.offset_top = 6.0
 		return
 	var btn := Button.new()
@@ -332,7 +341,7 @@ func _build_mobile_ui() -> void:
 
 	# tools: top left (the parts list opens to their right)
 	var tools := VBoxContainer.new()
-	tools.add_theme_constant_override("separation", 4)
+	tools.add_theme_constant_override("separation", 6)
 	$UI.add_child(tools)
 	tools.position = Vector2(6, 6)
 	_parts_btn = _icon(tools, "parts", "Parts", func():
@@ -342,18 +351,20 @@ func _build_mobile_ui() -> void:
 		_select_btn.active = not _select_btn.active
 		_select_mode = _select_btn.active)
 	_tb_wire = _icon(tools, "wire", "Wire: draw wires from anywhere", func(): _set_wire_mode(not _wire_mode))
-	_palette.position = Vector2(48, 6)
+	_palette.position = Vector2(58, 6)
 	_palette.visible = false
 
 	# editing: right edge, below the help and menu buttons
-	var edit := VBoxContainer.new()
-	edit.add_theme_constant_override("separation", 3)
+	var edit := GridContainer.new()
+	edit.columns = 2
+	edit.add_theme_constant_override("h_separation", 4)
+	edit.add_theme_constant_override("v_separation", 4)
 	$UI.add_child(edit)
 	edit.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	edit.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	edit.offset_left = -40.0
+	edit.offset_left = -98.0
 	edit.offset_right = -6.0
-	edit.offset_top = 48.0
+	edit.offset_top = 58.0
 	_edit_btns["rotate"] = _icon(edit, "rotate", "Rotate", func(): _for_selection("rotate"))
 	_edit_btns["copy"] = _icon(edit, "copy", "Copy", func(): _copy_selection())
 	_edit_btns["cut"] = _icon(edit, "cut", "Cut", func(): _cut_selection())
@@ -368,8 +379,8 @@ func _build_mobile_ui() -> void:
 	$UI.add_child(menu)
 	menu.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	menu.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	menu.offset_left = -212.0
-	menu.offset_right = -46.0
+	menu.offset_left = -270.0
+	menu.offset_right = -56.0
 	menu.offset_top = 6.0
 	var mrow := HBoxContainer.new()
 	mrow.add_theme_constant_override("separation", 4)
@@ -391,10 +402,10 @@ func _build_mobile_ui() -> void:
 	var mb := _icon($UI, "menu", "Menu: help, save, clear, console", func(): menu.visible = not menu.visible)
 	mb.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	mb.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	mb.offset_left = -40.0
+	mb.offset_left = -50.0
 	mb.offset_right = -6.0
 	mb.offset_top = 6.0
-	mb.offset_bottom = 42.0
+	mb.offset_bottom = 50.0
 
 ## Touch: grey out the edit icons that have nothing to act on.
 func _sync_touch_ui() -> void:
@@ -674,6 +685,8 @@ func _palette_release() -> void:
 	_pal_row = null
 	if type.begins_with("folder:") and not was_reordered:
 		_toggle_folder(type.substr(7))
+	elif _mobile and type != "" and not was_reordered:
+		_place_tapped(type)
 
 ## Moves the pressed row to where the mouse is, among its siblings (same folder).
 func _reorder_pressed_row(mouse_y: float) -> void:
@@ -697,7 +710,7 @@ func _palette_names(box: Control) -> Array:
 		if ch.has_meta("def_name"):
 			names.append(ch.get_meta("def_name"))
 		elif ch.has_meta("folder_path"):
-			names.append_array(_palette_names(ch.get_child(1).get_child(0)))
+			names.append_array(_palette_names(_flyout_content(ch.get_child(1))))
 	return names
 
 ## Writes the order shown in the palette back to the saved list.
@@ -910,15 +923,41 @@ func _snap(p: Vector2) -> Vector2:
 	return (p / CELL).round() * CELL
 
 func _on_palette_down(type: String) -> void:
-	var s := Lib.make(type)
+	var s := _new_part(type, get_global_mouse_position())
 	if s == null:
 		return
+	_begin_drag(s, Vector2.ZERO, true)
+
+func _new_part(type: String, wp: Vector2) -> Node2D:
+	var s := Lib.make(type)
+	if s == null:
+		return null
 	add_child(s)
 	_counters[type] = _counters.get(type, 0) + 1
 	s.label_name = "Note" if type == "note" else "%s%d" % [Lib.prefix(type), _counters[type]]
-	s.position = _snap(get_global_mouse_position())
+	s.position = _snap(wp)
 	_select_only(s)
-	_begin_drag(s, Vector2.ZERO, true)
+	return s
+
+## Touch: tapping a part in the list puts it in the middle of the screen (stepping aside if that
+## spot is taken), then closes the list so the grid is visible.
+func _place_tapped(type: String) -> void:
+	var at := _snap(_screen_center_world())
+	var taken := func(p: Vector2) -> bool:
+		return _components().any(func(c): return c.position.distance_to(p) < CELL * 1.5)
+	var tries := 0
+	while taken.call(at) and tries < 20:
+		at += Vector2(2, 2) * CELL
+		tries += 1
+	var s := _new_part(type, at)
+	if s != null:
+		_commit()
+		if _parts_btn != null:
+			_parts_btn.active = false
+		_palette.visible = false
+		for f in _flyouts:
+			if is_instance_valid(f.panel):
+				f.panel.visible = false
 
 func _begin_drag(s: Node2D, offset: Vector2, is_new: bool, screen := Vector2.INF) -> void:
 	_dragged = s
@@ -942,16 +981,35 @@ func _make_flyout(header: Button, content: Control, open: bool) -> PanelContaine
 	panel.top_level = true
 	panel.z_index = 20
 	panel.visible = open
-	panel.add_child(content)
+	if _mobile:
+		var sc := ScrollContainer.new()   # a long list scrolls instead of running off the screen
+		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sc.add_child(content)
+		panel.add_child(sc)
+	else:
+		panel.add_child(content)
 	_flyouts = _flyouts.filter(func(f): return is_instance_valid(f.panel) and is_instance_valid(f.header))
 	_flyouts.append({"panel": panel, "header": header})
 	return panel
 
+func _flyout_content(panel: Control) -> Control:
+	var c: Control = panel.get_child(0)
+	return c.get_child(0) if c is ScrollContainer else c
+
 func _place_flyouts() -> void:
 	for f in _flyouts:
 		if is_instance_valid(f.panel) and is_instance_valid(f.header) and f.panel.visible and f.panel.is_inside_tree():
-			f.panel.size = f.panel.get_combined_minimum_size()
-			f.panel.global_position = f.header.global_position + Vector2(f.header.size.x + 4.0, 0.0)
+			var pos: Vector2 = f.header.global_position + Vector2(f.header.size.x + 4.0, 0.0)
+			if _mobile:
+				var room := get_viewport().get_visible_rect().size.y - 70.0
+				var sc: Control = f.panel.get_child(0)
+				sc.custom_minimum_size = Vector2(0, minf(sc.get_child(0).get_combined_minimum_size().y, room - 6.0))
+				f.panel.size = f.panel.get_combined_minimum_size()
+				pos.y = clampf(pos.y, 6.0, maxf(6.0, room - f.panel.size.y))
+			else:
+				f.panel.size = f.panel.get_combined_minimum_size()
+			f.panel.global_position = pos
 
 # ---------- undo / redo ----------
 

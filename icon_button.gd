@@ -21,7 +21,7 @@ var _held := false
 
 func _init() -> void:
 	focus_mode = Control.FOCUS_NONE
-	custom_minimum_size = Vector2(34, 34)
+	custom_minimum_size = Vector2(44, 44)
 	flat = true
 
 func _ready() -> void:
@@ -58,7 +58,7 @@ func _draw() -> void:
 	draw_rect(r, Color(1.0, 0.2, 0.2, 0.35 if disabled else 1.0), false, 2.0)
 	var col := Color(0.95, 0.95, 0.95, 0.3 if disabled else 1.0)
 	var c := size / 2.0
-	var u := minf(size.x, size.y) / 2.0 - 8.0   # half-size of the glyph
+	var u := minf(size.x, size.y) / 2.0 - 9.0   # half-size of the glyph
 	_glyph(c, u, col)
 
 func _line(a: Vector2, b: Vector2, col: Color) -> void:

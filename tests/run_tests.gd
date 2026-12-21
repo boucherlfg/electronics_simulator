@@ -3208,3 +3208,20 @@ func test_touch_long_press_renames_a_part() -> void:
 	_touch_mouse(main, false, pos + Vector2(40, 0))
 	main.free()
 	Mobile.override = -1
+
+func test_touch_tap_in_the_parts_list_places_a_part() -> void:
+	Mobile.override = 1
+	var main := _spawn_main()
+	main._parts_btn.tap.emit()
+	check(main._palette.visible, "the Parts icon opens the list")
+	var before: int = main._components().size()
+	main._palette_press("source", null)
+	main._palette_release()
+	check(main._components().size() == before + 1, "a tap places one part")
+	check(not main._palette.visible and not main._parts_btn.active, "the list closes after placing")
+	main._palette_press("source", null)
+	main._palette_release()
+	var cs: Array = main._components()
+	check(cs.size() == before + 2 and cs[0].position != cs[1].position, "a second tap doesn't land on top of the first")
+	main.free()
+	Mobile.override = -1
