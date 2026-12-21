@@ -3264,7 +3264,7 @@ func test_touch_text_entry_and_dialogs() -> void:
 	done.pressed.emit()
 	check(g.label_name == "Q" and main._edit == null, "Done applies the new name")
 	check(not is_instance_valid(main._edit_wrap) or main._edit_wrap.is_queued_for_deletion(), "the bar goes away")
-	check(not (main._save_dialog is CenterContainer), "the save dialog is pinned to the top on touch, not centred")
+	check(main._save_dialog is CenterContainer, "the save dialog is centred on touch too")
 	main.free()
 	Mobile.override = -1
 	Mobile.buzz()   # must not error off touch devices

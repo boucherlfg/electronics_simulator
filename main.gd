@@ -1749,7 +1749,7 @@ func _clear_grid() -> void:
 	_commit()
 
 func _build_save_dialog() -> void:
-	var center: Container = VBoxContainer.new() if _mobile else CenterContainer.new()   # touch: pinned to the top, above the keyboard
+	var center := CenterContainer.new()
 	center.visible = false
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	$UI.add_child(center)
@@ -1764,7 +1764,6 @@ func _build_save_dialog() -> void:
 	panel.add_theme_stylebox_override("panel", bg)
 	center.add_child(panel)
 	if _mobile:
-		panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		bg.set_content_margin_all(8)
 	_save_dialog = center
 	var col := VBoxContainer.new()
