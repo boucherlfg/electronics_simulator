@@ -58,9 +58,11 @@ var _select_mode := false        # touch: a drag on empty space draws a selectio
 var _panning := false            # touch: one finger is dragging the empty grid
 var _lp_comp: Node2D = null      # touch: part being held for a long press (rename)
 var _lp_start := 0
+const IconButton := preload("res://icon_button.gd")
 var _select_btn: Button = null
 var _tb_wire: Button = null
 var _parts_btn: Button = null
+var _edit_btns: Dictionary = {}
 const LONG_PRESS_MS := 550
 
 func _ready() -> void:
@@ -167,6 +169,9 @@ func _build_info() -> void:
 	btn.pressed.connect(func(): panel.visible = not panel.visible)
 
 func _build_sim_bar() -> void:
+	if _mobile:
+		_build_mobile_ui()
+		return
 	var panel := PanelContainer.new()
 	$UI.add_child(panel)
 	panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
@@ -174,18 +179,8 @@ func _build_sim_bar() -> void:
 	panel.offset_left = 10.0
 	panel.offset_top = -10.0
 	panel.offset_bottom = -10.0
-	var row: Container = HBoxContainer.new()
-	if _mobile:
-		# buttons wrap onto as many rows as needed, so everything is visible at once
-		panel.anchor_right = 1.0
-		panel.offset_right = -10.0
-		row = HFlowContainer.new()
-		row.add_theme_constant_override("h_separation", 4)
-		row.add_theme_constant_override("v_separation", 4)
-		panel.add_child(row)
-		_build_touch_tools(row)
-	else:
-		panel.add_child(row)
+	var row := HBoxContainer.new()
+	panel.add_child(row)
 
 	var run := Button.new()
 	run.text = "Pause"
@@ -216,13 +211,12 @@ func _build_sim_bar() -> void:
 	_redo_btn.pressed.connect(_redo)
 	row.add_child(_redo_btn)
 	var save := Button.new()
-	save.text = "Save" if _mobile else "Save as component"
+	save.text = "Save as component"
 	save.focus_mode = Control.FOCUS_NONE
 	_style_button(save)
 	row.add_child(save)
 	var clear := Button.new()
 	clear.text = "Clear"
-	clear.custom_minimum_size = Vector2(70 if _mobile else 0, 0)
 	clear.focus_mode = Control.FOCUS_NONE
 	_style_button(clear)
 	row.add_child(clear)
@@ -244,7 +238,7 @@ func _build_sim_bar() -> void:
 	speed.max_value = 30.0
 	speed.step = 0.5
 	speed.value = _wires.rate
-	speed.custom_minimum_size = Vector2(90 if _mobile else 120, 0)
+	speed.custom_minimum_size = Vector2(120, 0)
 	speed.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	speed.focus_mode = Control.FOCUS_NONE
 	row.add_child(speed)
@@ -270,34 +264,144 @@ func _build_sim_bar() -> void:
 	_sim_refresh = refresh
 	refresh.call()
 
-## Touch tool bar: what the keyboard does on a computer.
-func _build_touch_tools(row: Container) -> void:
-	_parts_btn = _tool_button(row, "Parts", "Show or hide the parts list", true, func(on): _palette.visible = on)
-	_palette.visible = false
-	_select_btn = _tool_button(row, "Select", "Select several parts: drag on empty space to draw a rectangle, tap parts to add them", true, func(on): _select_mode = on)
-	_tb_wire = _tool_button(row, "Wire", "Draw wires from anywhere", true, func(on): _set_wire_mode(on))
-	_tool_button(row, "Rotate", "Turn the selected parts", false, func(_o): _for_selection("rotate"))
-	_tool_button(row, "Copy", "Copy the selection", false, func(_o): if _need_selection(): _copy_selection())
-	_tool_button(row, "Cut", "Cut the selection", false, func(_o): if _need_selection(): _cut_selection())
-	_tool_button(row, "Paste", "Paste", false, func(_o): _paste_from_system(_screen_center_world()))
-	_tool_button(row, "Dup", "Duplicate the selection", false, func(_o): if _need_selection(): _duplicate_selection())
-	_tool_button(row, "Delete", "Delete the selection", false, func(_o): _touch_delete())
-	_tool_button(row, "Explode", "Replace the selected saved parts by what is inside them", false, func(_o): _for_selection("decompose"))
-
-func _tool_button(row: Container, text: String, tip: String, toggle: bool, on_press: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.tooltip_text = tip
-	b.focus_mode = Control.FOCUS_NONE
-	b.toggle_mode = toggle
-	_style_button(b)
-	if toggle:
-		b.toggled.connect(on_press)
-	else:
-		b.pressed.connect(func(): on_press.call(false))
-	row.add_child(b)
+## Touch layout: icon buttons only. Simulation along the bottom, Parts/Select/Wire at the top left,
+## editing actions down the right edge, Save/Clear/Console behind the menu button.
+func _icon(parent: Node, kind: String, title: String, on_tap: Callable) -> Button:
+	var b: Button = IconButton.new()
+	b.kind = kind
+	b.title = title
+	b.tooltip_text = title
+	parent.add_child(b)
+	b.tap.connect(on_tap)
+	b.held.connect(func(): _toast(title, Color(0.8, 0.9, 1.0), false))
 	return b
 
+func _build_mobile_ui() -> void:
+	# simulation: bottom row
+	var panel := PanelContainer.new()
+	$UI.add_child(panel)
+	panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.offset_left = 6.0
+	panel.offset_top = -6.0
+	panel.offset_bottom = -6.0
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	panel.add_child(row)
+	var run := _icon(row, "pause", "Run / Pause", func(): pass)
+	var step := _icon(row, "step", "Step", func(): pass)
+	var reset := _icon(row, "reset", "Reset", func(): pass)
+	_undo_btn = _icon(row, "undo", "Undo", _undo)
+	_redo_btn = _icon(row, "redo", "Redo", _redo)
+	var speed := HSlider.new()
+	speed.min_value = 0.5
+	speed.max_value = 30.0
+	speed.step = 0.5
+	speed.value = _wires.rate
+	speed.custom_minimum_size = Vector2(90, 0)
+	speed.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	speed.focus_mode = Control.FOCUS_NONE
+	row.add_child(speed)
+	var info := Label.new()
+	row.add_child(info)
+	var refresh := func():
+		info.text = " %.1f/s  t%d" % [_wires.rate, _wires.tick]
+		run.kind = "pause" if _wires.running else "play"
+	run.tap.connect(func():
+		_wires.running = not _wires.running
+		refresh.call())
+	step.tap.connect(func():
+		_wires.running = false
+		_wires.step()
+		refresh.call())
+	reset.tap.connect(func():
+		_wires.reset_sim()
+		refresh.call())
+	speed.value_changed.connect(func(v):
+		_wires.rate = v
+		refresh.call())
+	_sim_refresh = refresh
+	refresh.call()
+
+	# tools: top left (the parts list opens to their right)
+	var tools := VBoxContainer.new()
+	tools.add_theme_constant_override("separation", 4)
+	$UI.add_child(tools)
+	tools.position = Vector2(6, 6)
+	_parts_btn = _icon(tools, "parts", "Parts", func():
+		_parts_btn.active = not _parts_btn.active
+		_palette.visible = _parts_btn.active)
+	_select_btn = _icon(tools, "select", "Select: drag to draw a rectangle, tap parts to add them", func():
+		_select_btn.active = not _select_btn.active
+		_select_mode = _select_btn.active)
+	_tb_wire = _icon(tools, "wire", "Wire: draw wires from anywhere", func(): _set_wire_mode(not _wire_mode))
+	_palette.position = Vector2(48, 6)
+	_palette.visible = false
+
+	# editing: right edge, below the help and menu buttons
+	var edit := VBoxContainer.new()
+	edit.add_theme_constant_override("separation", 3)
+	$UI.add_child(edit)
+	edit.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	edit.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	edit.offset_left = -40.0
+	edit.offset_right = -6.0
+	edit.offset_top = 48.0
+	_edit_btns["rotate"] = _icon(edit, "rotate", "Rotate", func(): _for_selection("rotate"))
+	_edit_btns["copy"] = _icon(edit, "copy", "Copy", func(): _copy_selection())
+	_edit_btns["cut"] = _icon(edit, "cut", "Cut", func(): _cut_selection())
+	_edit_btns["paste"] = _icon(edit, "paste", "Paste", func(): _paste_from_system(_screen_center_world()))
+	_edit_btns["dup"] = _icon(edit, "dup", "Duplicate", func(): _duplicate_selection())
+	_edit_btns["delete"] = _icon(edit, "delete", "Delete", func(): _touch_delete())
+	_edit_btns["decompose"] = _icon(edit, "decompose", "Decompose: replace a saved part by what is inside it", func(): _for_selection("decompose"))
+
+	# menu: Save, Clear, Console
+	var menu := PanelContainer.new()
+	menu.visible = false
+	$UI.add_child(menu)
+	menu.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	menu.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	menu.offset_left = -92.0
+	menu.offset_right = -46.0
+	menu.offset_top = 6.0
+	var mrow := HBoxContainer.new()
+	mrow.add_theme_constant_override("separation", 4)
+	menu.add_child(mrow)
+	_icon(mrow, "save", "Save as component", func():
+		menu.visible = false
+		_update_save_scope()
+		_save_dialog.visible = true
+		_save_dialog.find_child("NameEdit", true, false).grab_focus())
+	_icon(mrow, "clear", "Clear the grid", func():
+		menu.visible = false
+		_clear_grid())
+	_icon(mrow, "console", "Console", func():
+		menu.visible = false
+		_toggle_console())
+	menu.offset_left = -158.0
+	var mb := _icon($UI, "menu", "Menu: save, clear, console", func(): menu.visible = not menu.visible)
+	mb.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	mb.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	mb.offset_left = -80.0
+	mb.offset_right = -44.0
+	mb.offset_top = 6.0
+	mb.offset_bottom = 42.0
+
+## Touch: grey out the edit icons that have nothing to act on.
+func _sync_touch_ui() -> void:
+	if _edit_btns.is_empty():
+		return
+	var any: bool = not _sel.is_empty() or not _wires.selected.is_empty()
+	var parts: bool = not _sel.is_empty()
+	var saved: bool = _sel.any(func(c): return c.type_id.begins_with("custom:"))
+	_edit_btns.rotate.disabled = not parts
+	_edit_btns.copy.disabled = not parts
+	_edit_btns.cut.disabled = not parts
+	_edit_btns.dup.disabled = not parts
+	_edit_btns.delete.disabled = not any
+	_edit_btns.decompose.disabled = not saved
+	for b in _edit_btns.values():
+		b.queue_redraw()
 func _need_selection() -> bool:
 	if _sel.is_empty():
 		_toast("Select a part first", Color(1, 0.85, 0.4), false)
@@ -328,6 +432,7 @@ func _screen_center_world() -> Vector2:
 
 func _process(_delta: float) -> void:
 	_check_long_press()
+	_sync_touch_ui()
 	Log.clock = "tick %d" % _wires.tick
 	_poll_acc += _delta
 	if _poll_acc >= 0.3:
@@ -1195,7 +1300,7 @@ func _end_wire(wp: Vector2) -> void:
 func _set_wire_mode(on: bool) -> void:
 	_wire_mode = on
 	if _tb_wire != null:
-		_tb_wire.set_pressed_no_signal(on)
+		_tb_wire.active = on
 	Input.set_default_cursor_shape(Input.CURSOR_CROSS if on else Input.CURSOR_ARROW)
 	if _wire_btn != null:
 		_wire_btn.set_pressed_no_signal(on)
