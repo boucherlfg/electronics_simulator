@@ -117,10 +117,10 @@ func _style_button(b: Button) -> void:
 		sb.border_color = Color(1.0, 0.2, 0.2)
 		sb.set_border_width_all(2)
 		sb.set_corner_radius_all(4)
-		sb.content_margin_left = 14.0 if _mobile else 10.0
-		sb.content_margin_right = 14.0 if _mobile else 10.0
-		sb.content_margin_top = 10.0 if _mobile else 4.0
-		sb.content_margin_bottom = 10.0 if _mobile else 4.0
+		sb.content_margin_left = 10.0 if _mobile else 10.0
+		sb.content_margin_right = 10.0 if _mobile else 10.0
+		sb.content_margin_top = 7.0 if _mobile else 4.0
+		sb.content_margin_bottom = 7.0 if _mobile else 4.0
 		b.add_theme_stylebox_override(state, sb)
 
 func _build_info() -> void:
@@ -174,17 +174,15 @@ func _build_sim_bar() -> void:
 	panel.offset_left = 10.0
 	panel.offset_top = -10.0
 	panel.offset_bottom = -10.0
-	var row := HBoxContainer.new()
+	var row: Container = HBoxContainer.new()
 	if _mobile:
-		# one row of buttons that scrolls sideways when it is wider than the screen
+		# buttons wrap onto as many rows as needed, so everything is visible at once
 		panel.anchor_right = 1.0
 		panel.offset_right = -10.0
-		var sc := ScrollContainer.new()
-		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-		sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		sc.custom_minimum_size = Vector2(0, 56)
-		panel.add_child(sc)
-		sc.add_child(row)
+		row = HFlowContainer.new()
+		row.add_theme_constant_override("h_separation", 4)
+		row.add_theme_constant_override("v_separation", 4)
+		panel.add_child(row)
 		_build_touch_tools(row)
 	else:
 		panel.add_child(row)
@@ -218,12 +216,13 @@ func _build_sim_bar() -> void:
 	_redo_btn.pressed.connect(_redo)
 	row.add_child(_redo_btn)
 	var save := Button.new()
-	save.text = "Save as component"
+	save.text = "Save" if _mobile else "Save as component"
 	save.focus_mode = Control.FOCUS_NONE
 	_style_button(save)
 	row.add_child(save)
 	var clear := Button.new()
 	clear.text = "Clear"
+	clear.custom_minimum_size = Vector2(70 if _mobile else 0, 0)
 	clear.focus_mode = Control.FOCUS_NONE
 	_style_button(clear)
 	row.add_child(clear)
@@ -245,7 +244,7 @@ func _build_sim_bar() -> void:
 	speed.max_value = 30.0
 	speed.step = 0.5
 	speed.value = _wires.rate
-	speed.custom_minimum_size = Vector2(120, 0)
+	speed.custom_minimum_size = Vector2(90 if _mobile else 120, 0)
 	speed.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	speed.focus_mode = Control.FOCUS_NONE
 	row.add_child(speed)
@@ -272,7 +271,7 @@ func _build_sim_bar() -> void:
 	refresh.call()
 
 ## Touch tool bar: what the keyboard does on a computer.
-func _build_touch_tools(row: HBoxContainer) -> void:
+func _build_touch_tools(row: Container) -> void:
 	_parts_btn = _tool_button(row, "Parts", "Show or hide the parts list", true, func(on): _palette.visible = on)
 	_palette.visible = false
 	_select_btn = _tool_button(row, "Select", "Select several parts: drag on empty space to draw a rectangle, tap parts to add them", true, func(on): _select_mode = on)
@@ -285,7 +284,7 @@ func _build_touch_tools(row: HBoxContainer) -> void:
 	_tool_button(row, "Delete", "Delete the selection", false, func(_o): _touch_delete())
 	_tool_button(row, "Explode", "Replace the selected saved parts by what is inside them", false, func(_o): _for_selection("decompose"))
 
-func _tool_button(row: HBoxContainer, text: String, tip: String, toggle: bool, on_press: Callable) -> Button:
+func _tool_button(row: Container, text: String, tip: String, toggle: bool, on_press: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.tooltip_text = tip
