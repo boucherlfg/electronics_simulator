@@ -53,6 +53,7 @@ var _is_new := false
 var _counters := {}
 var _edit: Control = null
 var _editing: Node2D = null
+var _hint_key := ""                 # the pin the wire being drawn is over (for the tick when it changes)
 var _pending_folder := ""            # a folder tapped in the parts list, opened on the next frame
 var _edit_cb: Callable = Callable()   # touch: what to do with the text of the top bar when it is finished
 var _web_edit: Callable = Callable()   # touch in the browser: what to do with the text typed in the page's own box
@@ -137,7 +138,7 @@ func _style_button(b: Button, compact := false) -> void:
 		sb.set_corner_radius_all(4)
 		sb.content_margin_left = 8.0 if (_mobile and compact) else 10.0
 		sb.content_margin_right = 8.0 if (_mobile and compact) else 10.0
-		var pad := 5.0 if compact else 11.0   # compact: the parts list
+		var pad := 9.0 if compact else 12.0   # compact: the parts list
 		sb.content_margin_top = pad if _mobile else 4.0
 		sb.content_margin_bottom = pad if _mobile else 4.0
 		b.add_theme_stylebox_override(state, sb)
@@ -171,13 +172,13 @@ func _build_info() -> void:
 		var vp := get_viewport().get_visible_rect().size
 		tabs.custom_minimum_size = Vector2(clampf(vp.x - 40.0, 240.0, 640.0), clampf(vp.y - 140.0, 160.0, 600.0))
 		if _mobile:   # beside the tools (left) and edit icons (right), as tall as the screen allows
-			tabs.custom_minimum_size = Vector2(clampf(vp.x - 190.0, 200.0, 640.0), clampf(vp.y - 96.0, 120.0, 600.0))
+			tabs.custom_minimum_size = Vector2(clampf(vp.x - 280.0, 200.0, 640.0), clampf(vp.y - 96.0, 120.0, 600.0))
 	fit.call()
 	get_viewport().size_changed.connect(fit)
 	_info_panel = panel
 	if _mobile:
-		panel.offset_left = -104.0   # clear of the edit strip; opened from the menu
-		panel.offset_right = -104.0
+		panel.offset_left = -184.0   # clear of the edit strip; opened from the menu
+		panel.offset_right = -184.0
 		panel.offset_top = 6.0
 		return
 	var btn := Button.new()
@@ -360,20 +361,20 @@ func _build_mobile_ui() -> void:
 		_select_btn.active = not _select_btn.active
 		_select_mode = _select_btn.active)
 	_tb_wire = _icon(tools, "wire", "Wire: draw wires from anywhere", func(): _set_wire_mode(not _wire_mode))
-	_palette.position = Vector2(58, 6)
+	_palette.position = Vector2(66, 6)
 	_palette.visible = false
 
 	# editing: right edge, below the help and menu buttons
 	var edit := GridContainer.new()
-	edit.columns = 2
+	edit.columns = 3
 	edit.add_theme_constant_override("h_separation", 4)
 	edit.add_theme_constant_override("v_separation", 4)
 	$UI.add_child(edit)
 	edit.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	edit.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	edit.offset_left = -98.0
+	edit.offset_left = -176.0
 	edit.offset_right = -6.0
-	edit.offset_top = 58.0
+	edit.offset_top = 66.0
 	_edit_btns["rename"] = _icon(edit, "rename", "Rename the selected part", func():
 		if _sel.size() == 1:
 			_start_rename(_sel[0]))
@@ -391,8 +392,8 @@ func _build_mobile_ui() -> void:
 	$UI.add_child(menu)
 	menu.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	menu.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	menu.offset_left = -270.0
-	menu.offset_right = -56.0
+	menu.offset_left = -300.0
+	menu.offset_right = -64.0
 	menu.offset_top = 6.0
 	var mrow := HBoxContainer.new()
 	mrow.add_theme_constant_override("separation", 4)
@@ -412,16 +413,16 @@ func _build_mobile_ui() -> void:
 	var mb := _icon($UI, "menu", "Menu: help, save, clear, console", func(): menu.visible = not menu.visible)
 	mb.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	mb.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	mb.offset_left = -50.0
+	mb.offset_left = -58.0
 	mb.offset_right = -6.0
 	mb.offset_top = 6.0
-	mb.offset_bottom = 50.0
+	mb.offset_bottom = 58.0
 
 ## Touch: grey out the edit icons that have nothing to act on.
 func _sync_touch_ui() -> void:
 	var sc := _palette.get_node_or_null("PaletteScroll") as ScrollContainer
 	if sc != null and _palette.visible:   # as tall as the list needs, scrolling only when it can't fit
-		var room := get_viewport().get_visible_rect().size.y - 78.0
+		var room := get_viewport().get_visible_rect().size.y - 84.0
 		sc.custom_minimum_size.y = minf(_palette_box.get_combined_minimum_size().y, room)
 	if _edit_btns.is_empty():
 		return
@@ -481,6 +482,13 @@ func _process(_delta: float) -> void:
 	_refresh_console()
 	_place_flyouts()
 	_wires.hint = _wire_hint() if not _wires.preview.is_empty() else {}
+	if _mobile:   # a tick each time the wire being drawn comes onto a new pin
+		var key := ""
+		if not _wires.preview.is_empty() and _wires.hint.get("kind", "") == "pin":
+			key = str(_wires.hint.pos)
+		if key != "" and key != _hint_key:
+			Mobile.buzz(18)
+		_hint_key = key
 	if _undo_btn != null:
 		_undo_btn.disabled = _hist_i <= 0
 		_redo_btn.disabled = _hist_i >= _hist.size() - 1
@@ -697,7 +705,6 @@ func _toggle_folder(path: String) -> void:
 ## out of the palette -> place the part; up/down inside the palette -> reorder among its siblings;
 ## released without reordering -> a folder opens or closes.
 func _palette_press(type: String, row: Control) -> void:
-	Mobile.buzz()
 	_pal_type = type
 	_pal_row = row
 	_pal_reordered = false
@@ -767,7 +774,7 @@ func _small_button(text: String, tip: String, disabled: bool, on_press: Callable
 	x.focus_mode = Control.FOCUS_NONE
 	_style_button(x, true)
 	if _mobile:
-		x.custom_minimum_size.x = 64.0
+		x.custom_minimum_size = Vector2(72.0, 44.0)
 	x.pressed.connect(on_press)
 	return x
 
@@ -797,8 +804,8 @@ func _build_console() -> void:
 	if _mobile:   # between the tools on the left and the edit icons on the right, above the bottom row
 		panel.anchor_top = 0.0
 		panel.offset_top = 6.0
-		panel.offset_left = 58.0
-		panel.offset_right = -104.0
+		panel.offset_left = 66.0
+		panel.offset_right = -184.0
 		panel.offset_bottom = -64.0
 	_console = panel
 	panel.visibility_changed.connect(_update_zoom_lock)
@@ -1068,7 +1075,7 @@ func _place_flyouts() -> void:
 		if is_instance_valid(f.panel) and is_instance_valid(f.header) and f.panel.visible and f.panel.is_inside_tree():
 			var pos: Vector2 = f.header.global_position + Vector2(f.header.size.x + 4.0, 0.0)
 			if _mobile:
-				var room := get_viewport().get_visible_rect().size.y - 70.0
+				var room := get_viewport().get_visible_rect().size.y - 84.0
 				var sc: Control = f.panel.get_child(0)
 				sc.custom_minimum_size = Vector2(0, minf(sc.get_child(0).get_combined_minimum_size().y, room - 6.0))
 				f.panel.size = f.panel.get_combined_minimum_size()
@@ -1557,7 +1564,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			var free_draw: bool = event.shift_pressed or _wire_mode   # Shift or Wire mode: wires from anywhere
 			var pin := _pin_at(wp, free_draw)
 			if not pin.is_empty():
-				Mobile.buzz()
 				_wires.preview = pin
 				return
 			if free_draw and _start_free_wire(wp):
@@ -1571,7 +1577,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				_select_only(comp)
 			move_child(comp, -1)
 			_begin_drag(comp, comp.position - wp, false, event.position)
-			Mobile.buzz()
 			if _mobile:
 				_lp_comp = comp
 				_lp_start = Time.get_ticks_msec()
@@ -1601,6 +1606,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 # _input runs before the GUI, so drag motion/release work even over the palette.
 func _input(event: InputEvent) -> void:
+	if _mobile and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		Mobile.buzz(12)   # every touch gets a tick
 	if _mobile and _palette.visible and event is InputEventMouseButton and event.pressed \
 			and event.button_index == MOUSE_BUTTON_LEFT and _pal_type == "":
 		var on_parts_icon: bool = _parts_btn != null and _parts_btn.get_global_rect().has_point(event.position)
