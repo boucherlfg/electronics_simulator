@@ -315,23 +315,120 @@ static func clip_to_text(clip: Dictionary) -> String:
 		out_defs[n] = defs[n]
 	return JSON.stringify({"app": CLIP_APP, "version": 1, "items": items, "wires": clip.wires, "defs": out_defs}, "", false)
 
-const PACK_PREFIX := "esim1:"
+const PACK_PREFIX := "esim1:"    # deflated JSON (still understood when pasting)
+const PACK2_PREFIX := "esim2:"   # deflated compact form (what copying produces now)
 
-## Compact form for the clipboard: the JSON text deflated, then base64. Much smaller than the JSON.
+## Text for the clipboard. The circuit JSON is first rewritten in a compact form (part types and pin
+## names listed once and referred to by number, parts and wires as short arrays, positions in grid units),
+## then deflated and base64-encoded. That is about a quarter shorter than deflating the JSON itself.
+## (Encoding each saved circuit as its own base64 string would be longer, not shorter: base64 text
+## compresses badly.)
 static func pack(json_text: String) -> String:
-	var raw := json_text.to_utf8_buffer()
-	return PACK_PREFIX + Marshalls.raw_to_base64(raw.compress(FileAccess.COMPRESSION_DEFLATE))
+	var c = _compact(JSON.parse_string(json_text))
+	var raw := (JSON.stringify(c, "", false) if c != null else json_text).to_utf8_buffer()
+	return (PACK2_PREFIX if c != null else PACK_PREFIX) + Marshalls.raw_to_base64(raw.compress(FileAccess.COMPRESSION_DEFLATE))
 
 ## The JSON text inside a packed string; text that is not packed is returned unchanged.
 static func unpack(text: String) -> String:
 	var t := text.strip_edges()
-	if not t.begins_with(PACK_PREFIX):
+	var v2 := t.begins_with(PACK2_PREFIX)
+	if not v2 and not t.begins_with(PACK_PREFIX):
 		return text
-	var packed := Marshalls.base64_to_raw(t.substr(PACK_PREFIX.length()))
+	var packed := Marshalls.base64_to_raw(t.substr(PACK2_PREFIX.length()))   # (both prefixes have the same length)
 	if packed.is_empty() or t.length() > CLIP_MAX_CHARS:
 		return ""
 	var raw := packed.decompress_dynamic(CLIP_MAX_CHARS, FileAccess.COMPRESSION_DEFLATE)   # capped: no zip bombs
-	return raw.get_string_from_utf8()
+	var s := raw.get_string_from_utf8()
+	if not v2:
+		return s
+	var d = _expand(JSON.parse_string(s))
+	return JSON.stringify(d, "", false) if d != null else ""
+
+static func _grid(v) -> float:
+	return snappedf(float(v) / 20.0, 0.0001)
+
+static func _ungrid(v) -> float:
+	return snappedf(float(v) * 20.0, 0.001)
+
+static func _index_of(list: Array, v: String) -> int:
+	var i := list.find(v)
+	if i < 0:
+		list.append(v)
+		i = list.size() - 1
+	return i
+
+## Clip dictionary -> compact one, or null if it is not shaped as expected (then the plain form is used).
+static func _compact(d):
+	if not (d is Dictionary and d.get("items") is Array and d.get("wires") is Array and d.get("defs") is Dictionary):
+		return null
+	var types: Array = []
+	var pins: Array = []
+	var items := []
+	for it in d.items:
+		if not (it is Dictionary and it.get("type") is String and it.get("name") is String and it.get("pos") is Array and it.pos.size() == 2):
+			return null
+		items.append([_index_of(types, it.type), it.name, _grid(it.pos[0]), _grid(it.pos[1]), int(it.get("rot", 0)), it.get("value", false)])
+	var wires := []
+	for w in d.wires:
+		if not (w is Dictionary and w.get("fp") is String and w.get("tp") is String):
+			return null
+		wires.append([int(w.get("a", -1)), _index_of(pins, w.fp), int(w.get("b", -1)), _index_of(pins, w.tp), w.get("mx")])
+	var defs_out := {}
+	for n in d.defs:
+		var df = d.defs[n]
+		if not (df is Dictionary and df.get("parts") is Array and df.get("wires") is Array):
+			return null
+		var ids := {}
+		var parts := []
+		for p in df.parts:
+			if not (p is Dictionary and p.get("id") is String and p.get("type") is String and p.get("name") is String and p.get("pos") is Array and p.pos.size() == 2):
+				return null
+			ids[p.id] = parts.size()
+			parts.append([_index_of(types, p.type), p.name, _grid(p.pos[0]), _grid(p.pos[1]), int(p.get("rot", 0))])
+		var dw := []
+		for w in df.wires:
+			if not (w is Array and w.size() == 4 and ids.has(w[0]) and ids.has(w[2])):
+				return null
+			dw.append([ids[w[0]], _index_of(pins, w[1]), ids[w[2]], _index_of(pins, w[3])])
+		defs_out[n] = [parts, dw]
+	return {"app": d.get("app", CLIP_APP), "v": 2, "t": types, "p": pins, "i": items, "w": wires, "d": defs_out}
+
+## Compact dictionary -> the usual clip dictionary, or null if malformed.
+static func _expand(c):
+	if not (c is Dictionary and c.get("t") is Array and c.get("p") is Array and c.get("i") is Array and c.get("w") is Array and c.get("d") is Dictionary):
+		return null
+	var types: Array = c.t
+	var pins: Array = c.p
+	var ty := func(i) -> String: return str(types[int(i)]) if _is_num(i) and int(i) >= 0 and int(i) < types.size() else "?"
+	var pn := func(i) -> String: return str(pins[int(i)]) if _is_num(i) and int(i) >= 0 and int(i) < pins.size() else "?"
+	var items := []
+	for it in c.i:
+		if not (it is Array and it.size() >= 5 and it[1] is String and _is_num(it[2]) and _is_num(it[3])):
+			return null
+		items.append({"type": ty.call(it[0]), "name": it[1], "rot": int(it[4]), "value": it[5] if it.size() > 5 else false, "pos": [_ungrid(it[2]), _ungrid(it[3])]})
+	var wires := []
+	for w in c.w:
+		if not (w is Array and w.size() == 5):
+			return null
+		wires.append({"a": w[0], "fp": pn.call(w[1]), "b": w[2], "tp": pn.call(w[3]), "mx": w[4]})
+	var defs_out := {}
+	for n in c.d:
+		var df = c.d[n]
+		if not (df is Array and df.size() == 2 and df[0] is Array and df[1] is Array):
+			return null
+		var parts := []
+		for k in df[0].size():
+			var p = df[0][k]
+			if not (p is Array and p.size() >= 5 and p[1] is String and _is_num(p[2]) and _is_num(p[3])):
+				return null
+			parts.append({"id": str(k), "type": ty.call(p[0]), "name": p[1], "pos": [_ungrid(p[2]), _ungrid(p[3])], "rot": int(p[4])})
+		var dw := []
+		for w in df[1]:
+			if not (w is Array and w.size() == 4 and _is_num(w[0]) and _is_num(w[2])):
+				return null
+			dw.append([str(int(w[0])), pn.call(w[1]), str(int(w[2])), pn.call(w[3])])
+		defs_out[n] = {"parts": parts, "wires": dw}
+	return {"app": c.get("app", CLIP_APP), "version": 1, "items": items, "wires": wires, "defs": defs_out}
 
 ## A part's saved level: true/false for a 1-bit source, 0..15 for a hex source.
 static func _clip_value(v):

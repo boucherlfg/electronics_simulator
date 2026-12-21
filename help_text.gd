@@ -92,7 +92,7 @@ static func _tips() -> String:
 		+ "• A saved component reacts within a single tick however deep it is inside (it \"compresses\"). Decompose it ([b]E[/b]) to get the real gates and their delays back. Build edge detectors and pulse generators on the grid, not inside saved parts.\n" \
 		+ "• A circuit that can never settle (a clock) advances one gate delay per tick.\n" \
 		+ h("Sharing circuits") \
-		+ "• [b]Copy[/b] (Ctrl+C) puts the selection on the system clipboard as a short text beginning [b]esim1:[/b]. Paste it into a file or another tab, and paste it back with Ctrl+V. The saved parts it uses come along; existing parts with the same name are never overwritten.\n" \
+		+ "• [b]Copy[/b] (Ctrl+C) puts the selection on the system clipboard as a short text beginning [b]esim2:[/b]. Paste it into a file or another tab, and paste it back with Ctrl+V. The saved parts it uses come along; existing parts with the same name are never overwritten.\n" \
 		+ h("When something looks wrong") \
 		+ "• Open the [b]Console[/b] (bottom bar or `): errors and warnings with a trace, with [b]Copy all[/b]. The button turns red when a new error arrives.\n" \
 		+ "• A level-sensitive latch changes while its enable is 1: use a master/slave pair when the output feeds back into its own input.\n" \

@@ -1934,8 +1934,11 @@ func test_packed_clipboard_is_smaller_and_round_trips() -> void:
 	main._select_rect(Rect2(Vector2(0, 0), Vector2(800, 900)), false)
 	var json: String = Lib.clip_to_text(main._selection_clip())
 	var packed: String = Lib.pack(json)
-	check(packed.begins_with("esim1:") and packed.length() < json.length() / 2, "packed text is much smaller (%d vs %d chars)" % [packed.length(), json.length()])
-	check(Lib.unpack(packed) == json, "unpacks to the same JSON")
+	var old_style := "esim1:" + Marshalls.raw_to_base64(json.to_utf8_buffer().compress(FileAccess.COMPRESSION_DEFLATE))
+	check(packed.begins_with("esim2:") and packed.length() < json.length() / 2, "packed text is much smaller (%d vs %d chars)" % [packed.length(), json.length()])
+	check(packed.length() < old_style.length(), "and shorter than deflating the plain JSON (%d vs %d)" % [packed.length(), old_style.length()])
+	check(JSON.parse_string(Lib.unpack(packed)) == JSON.parse_string(json), "unpacks to the same circuit")
+	check(JSON.parse_string(Lib.unpack(old_style)) == JSON.parse_string(json), "the older esim1 text still unpacks")
 	check(Lib.unpack(json) == json, "plain JSON passes through")
 	main._clear_grid()
 	check(main._paste_text(packed, Vector2(0, 0)) and main._components().size() == 24, "packed text pastes")
@@ -3054,3 +3057,38 @@ func test_inputs_with_the_same_name_are_one_port_feeding_all() -> void:
 	t.value = false
 	tick(4)
 	check(p.value == false and q.value == true, "A=1,B=0: P=0, Q=1")
+
+
+func test_compact_clip_keeps_saved_circuits_values_and_odd_positions() -> void:
+	Lib.defs["INNER"] = {"parts": [
+		{"id": "a", "type": "source", "name": "A", "pos": [-20, 10.5], "rot": 1},
+		{"id": "b", "type": "output", "name": "Q", "pos": [100, 40], "rot": 0}],
+		"wires": [["a", "out", "b", "in"]]}
+	Lib.defs["OUTER"] = {"parts": [
+		{"id": "x", "type": "source", "name": "S", "pos": [0, 0], "rot": 0},
+		{"id": "y", "type": "custom:INNER", "name": "U", "pos": [120, 0], "rot": 3},
+		{"id": "z", "type": "hexoutput", "name": "H", "pos": [300, 0], "rot": 0}],
+		"wires": [["x", "out", "y", "i_A"], ["y", "o_Q", "z", "in"]]}
+	var clip := {"items": [
+		{"type": "custom:OUTER", "name": "M", "rot": 2, "value": false, "pos": Vector2(33.5, -60)},
+		{"type": "hexsource", "name": "H", "rot": 0, "value": 11, "pos": Vector2(-200, 40)}],
+		"wires": [{"a": 1, "fp": "out", "b": 0, "tp": "i_S", "mx": 160.0}, {"a": 1, "fp": "out", "b": 0, "tp": "i_S", "mx": null}]}
+	var text := Lib.clip_to_text(clip)
+	var packed := Lib.pack(text)
+	check(packed.begins_with("esim2:"), "uses the compact form")
+	var back := Lib.clip_from_text(packed)
+	check(back.err == "", "pastes (%s)" % back.err)
+	check(back.clip.items.size() == 2 and back.clip.items[0].type == "custom:OUTER" and back.clip.items[0].rot == 2, "items kept")
+	check(back.clip.items[0].pos == Vector2(33.5, -60) and back.clip.items[1].pos == Vector2(-200, 40), "positions are exact, even off the grid")
+	check(back.clip.items[1].value == 11, "a hex value survives")
+	check(back.clip.wires.size() == 2 and back.clip.wires[0].mx == 160.0 and back.clip.wires[1].mx == null, "wire routing kept")
+	check(back.defs.has("OUTER") and back.defs.has("INNER"), "both saved circuits come along")
+	var o: Dictionary = back.defs["OUTER"]
+	check(o.parts.size() == 3 and o.wires.size() == 2 and o.parts[1].type == "custom:INNER" and o.parts[1].rot == 3, "the saved circuit's parts and rotation are kept")
+	check(back.defs["INNER"].parts[0].pos == [-20.0, 10.5], "off-grid positions inside circuits are exact")
+	Lib.defs.clear()
+	var res := Lib.merge_defs(back.defs)
+	check(res.err == "" and res.added.size() == 2, "they merge into an empty library")
+	var wire_ok: bool = Lib.defs["OUTER"].wires[0][0] == Lib.defs["OUTER"].parts[0].id and Lib.defs["OUTER"].wires[0][2] == Lib.defs["OUTER"].parts[1].id
+	check(wire_ok, "wires still join the right parts after the ids are renumbered")
+	check(Lib.clip_from_text("esim2:AAAA").err != "" and Lib.clip_from_text("esim2:@@@").err != "", "damaged compact text is rejected")
