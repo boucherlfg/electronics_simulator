@@ -53,6 +53,7 @@ var _is_new := false
 var _counters := {}
 var _edit: Control = null
 var _editing: Node2D = null
+var _web_edit: Callable = Callable()   # touch in the browser: what to do with the text typed in the page's own box
 var _edit_wrap: Control = null     # touch: the bar holding the text box and its Done button
 var _mobile := false             # touch layout (phones and tablets)
 var _select_mode := false        # touch: a drag on empty space draws a selection rectangle instead of panning
@@ -398,7 +399,10 @@ func _build_mobile_ui() -> void:
 		menu.visible = false
 		_update_save_scope()
 		_save_dialog.visible = true
-		_save_dialog.find_child("NameEdit", true, false).grab_focus())
+		var ne: LineEdit = _save_dialog.find_child("NameEdit", true, false)
+		ne.grab_focus()
+		if ne.has_meta("type_name"):
+			ne.get_meta("type_name").call())
 	_icon(mrow, "clear", "Clear the grid", func():
 		menu.visible = false
 		_clear_grid())
@@ -466,6 +470,7 @@ func _screen_center_world() -> Vector2:
 
 func _process(_delta: float) -> void:
 	_check_long_press()
+	_poll_web_edit()
 	_sync_touch_ui()
 	Log.clock = "tick %d" % _wires.tick
 	_poll_acc += _delta
@@ -1626,9 +1631,33 @@ func _input(event: InputEvent) -> void:
 			_commit()   # moved or newly placed
 		_dragged = null
 
+## Touch in the browser: type in the page's own text box, then hand the text to `on_text`
+## (called with null when cancelled).
+func _web_text(initial: String, multiline: bool, on_text: Callable) -> void:
+	_web_edit = on_text
+	Mobile.begin_edit(initial, multiline)
+
+func _poll_web_edit() -> void:
+	if not _web_edit.is_valid():
+		return
+	var r: Dictionary = Mobile.edit_result()
+	if r.get("open", false):
+		return
+	var cb := _web_edit
+	_web_edit = Callable()
+	cb.call(r.get("value"))
+
 func _start_rename(s: Node2D) -> void:
 	_finish_rename(false)
 	_editing = s
+	if Mobile.web_edit_available():
+		var target := s
+		_web_text(s.label_name, s.type_id == "note", func(v):
+			if v != null and is_instance_valid(target) and target.label_name != str(v):
+				target.label_name = str(v)
+				_commit()
+			_editing = null)
+		return
 	if s.type_id == "note":
 		_start_note_edit(s)
 		return
@@ -1760,6 +1789,19 @@ func _build_save_dialog() -> void:
 	hint.add_theme_color_override("font_color", Color(1.0, 0.75, 0.3))
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(hint)
+	if _mobile:
+		name_edit.virtual_keyboard_enabled = false
+		var type_name := func():
+			if Mobile.web_edit_available():
+				_web_text(name_edit.text, false, func(v):
+					if v != null:
+						name_edit.text = str(v)
+						name_edit.text_changed.emit(name_edit.text)
+					name_edit.release_focus())
+		name_edit.set_meta("type_name", type_name)
+		name_edit.gui_input.connect(func(ev):
+			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+				type_name.call())
 	name_edit.text_changed.connect(func(t):
 		var n := Lib.normalize_name(t)
 		hint.text = _replace_hint(n))
