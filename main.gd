@@ -69,12 +69,17 @@ var _tb_wire: Button = null
 var _parts_btn: Button = null
 var _edit_btns: Dictionary = {}
 var _info_panel: Control = null
+var _sim_panel: Control = null
+var _edit_grid: GridContainer = null
 const LONG_PRESS_MS := 550
 
 func _ready() -> void:
 	_mobile = Mobile.active()
 	if _mobile:
 		Mobile.apply_scale(get_window())
+		get_window().size_changed.connect(func():   # turning the phone: pick the matching layout
+			Mobile.apply_scale(get_window())
+			_relayout_mobile.call_deferred())
 	_wires = Node2D.new()
 	_wires.set_script(preload("res://wires.gd"))
 	add_child(_wires)
@@ -171,16 +176,13 @@ func _build_info() -> void:
 	var fit := func():
 		var vp := get_viewport().get_visible_rect().size
 		tabs.custom_minimum_size = Vector2(clampf(vp.x - 40.0, 240.0, 640.0), clampf(vp.y - 140.0, 160.0, 600.0))
-		if _mobile:   # beside the tools (left) and edit icons (right), as tall as the screen allows
-			tabs.custom_minimum_size = Vector2(clampf(vp.x - 280.0, 200.0, 640.0), clampf(vp.y - 96.0, 120.0, 600.0))
+		if _mobile:
+			_relayout_mobile.call_deferred()
 	fit.call()
 	get_viewport().size_changed.connect(fit)
 	_info_panel = panel
 	if _mobile:
-		panel.offset_left = -184.0   # clear of the edit strip; opened from the menu
-		panel.offset_right = -184.0
-		panel.offset_top = 6.0
-		return
+		return   # placed and sized by _relayout_mobile; opened from the menu
 	var btn := Button.new()
 	btn.text = "i"
 	btn.focus_mode = Control.FOCUS_NONE
@@ -308,11 +310,15 @@ func _build_mobile_ui() -> void:
 	$UI.add_child(panel)
 	panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.anchor_right = 1.0
 	panel.offset_left = 6.0
+	panel.offset_right = -6.0
 	panel.offset_top = -6.0
 	panel.offset_bottom = -6.0
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 4)
+	_sim_panel = panel
+	var row := HFlowContainer.new()   # wraps onto a second line on a narrow (upright) phone
+	row.add_theme_constant_override("h_separation", 4)
+	row.add_theme_constant_override("v_separation", 4)
 	panel.add_child(row)
 	var run := _icon(row, "pause", "Run / Pause", func(): pass)
 	var step := _icon(row, "step", "Step", func(): pass)
@@ -324,7 +330,7 @@ func _build_mobile_ui() -> void:
 	speed.max_value = 30.0
 	speed.step = 0.5
 	speed.value = _wires.rate
-	speed.custom_minimum_size = Vector2(90, 0)
+	speed.custom_minimum_size = Vector2(110, 40)
 	speed.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	speed.focus_mode = Control.FOCUS_NONE
 	row.add_child(speed)
@@ -361,20 +367,17 @@ func _build_mobile_ui() -> void:
 		_select_btn.active = not _select_btn.active
 		_select_mode = _select_btn.active)
 	_tb_wire = _icon(tools, "wire", "Wire: draw wires from anywhere", func(): _set_wire_mode(not _wire_mode))
-	_palette.position = Vector2(66, 6)
 	_palette.visible = false
 
 	# editing: right edge, below the help and menu buttons
 	var edit := GridContainer.new()
-	edit.columns = 3
+	edit.columns = 1   # one upright line when there is room (see _relayout_mobile)
 	edit.add_theme_constant_override("h_separation", 4)
 	edit.add_theme_constant_override("v_separation", 4)
 	$UI.add_child(edit)
+	_edit_grid = edit
 	edit.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	edit.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	edit.offset_left = -176.0
-	edit.offset_right = -6.0
-	edit.offset_top = 66.0
 	_edit_btns["rename"] = _icon(edit, "rename", "Rename the selected part", func():
 		if _sel.size() == 1:
 			_start_rename(_sel[0]))
@@ -392,11 +395,13 @@ func _build_mobile_ui() -> void:
 	$UI.add_child(menu)
 	menu.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	menu.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	menu.offset_left = -300.0
-	menu.offset_right = -64.0
+	menu.offset_left = -76.0
+	menu.offset_right = -72.0
 	menu.offset_top = 6.0
-	var mrow := HBoxContainer.new()
-	mrow.add_theme_constant_override("separation", 4)
+	var mrow := GridContainer.new()
+	mrow.columns = 2
+	mrow.add_theme_constant_override("h_separation", 4)
+	mrow.add_theme_constant_override("v_separation", 4)
 	menu.add_child(mrow)
 	_icon(mrow, "save", "Save as component", func():
 		menu.visible = false
@@ -413,16 +418,55 @@ func _build_mobile_ui() -> void:
 	var mb := _icon($UI, "menu", "Menu: help, save, clear, console", func(): menu.visible = not menu.visible)
 	mb.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	mb.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	mb.offset_left = -58.0
+	mb.offset_left = -66.0
 	mb.offset_right = -6.0
 	mb.offset_top = 6.0
-	mb.offset_bottom = 58.0
+	mb.offset_bottom = 66.0
+	_relayout_mobile.call_deferred()
+
+## Room the bottom simulation bar takes (it is one or two lines, depending on the width).
+func _mobile_reserve() -> float:
+	return (_sim_panel.get_combined_minimum_size().y + 12.0) if _sim_panel != null else 90.0
+
+## Touch: positions that depend on the screen shape. Upright, the edit icons make one line down the
+## right side; on a short (landscape) screen they fold into several columns. Panels open below the
+## menu row and above the simulation bar.
+func _relayout_mobile() -> void:
+	if not _mobile or _edit_grid == null:
+		return
+	var vp := get_viewport().get_visible_rect().size
+	var reserve := _mobile_reserve()
+	var step := 64.0
+	var top := 72.0
+	var cols := 4
+	for c in [1, 2, 3, 4]:
+		if top + ceilf(_edit_btns.size() / float(c)) * step <= vp.y - reserve:
+			cols = c
+			break
+	_edit_grid.columns = cols
+	_edit_grid.offset_left = -(6.0 + cols * step)
+	_edit_grid.offset_right = -6.0
+	_edit_grid.offset_top = top
+	_edit_grid.offset_bottom = top
+	_palette.position = Vector2(72, 6)
+	if _info_panel != null:
+		_info_panel.offset_left = -6.0
+		_info_panel.offset_right = -6.0
+		_info_panel.offset_top = top
+		var tabs := _info_panel.get_node_or_null("HelpTabs") as Control
+		if tabs != null:
+			tabs.custom_minimum_size = Vector2(clampf(vp.x - 24.0, 200.0, 640.0), clampf(vp.y - top - reserve - 8.0, 120.0, 600.0))
+	if _console != null:
+		_console.offset_left = 6.0
+		_console.offset_right = -6.0
+		_console.offset_top = top
+		_console.offset_bottom = -reserve
 
 ## Touch: grey out the edit icons that have nothing to act on.
 func _sync_touch_ui() -> void:
 	var sc := _palette.get_node_or_null("PaletteScroll") as ScrollContainer
 	if sc != null and _palette.visible:   # as tall as the list needs, scrolling only when it can't fit
-		var room := get_viewport().get_visible_rect().size.y - 84.0
+		var room := get_viewport().get_visible_rect().size.y - _mobile_reserve() - 6.0
 		sc.custom_minimum_size.y = minf(_palette_box.get_combined_minimum_size().y, room)
 	if _edit_btns.is_empty():
 		return
@@ -801,12 +845,8 @@ func _build_console() -> void:
 	panel.offset_right = -10.0
 	panel.offset_top = -330.0
 	panel.offset_bottom = -64.0
-	if _mobile:   # between the tools on the left and the edit icons on the right, above the bottom row
+	if _mobile:   # below the menu row, above the bottom bar (_relayout_mobile sets the edges)
 		panel.anchor_top = 0.0
-		panel.offset_top = 6.0
-		panel.offset_left = 66.0
-		panel.offset_right = -184.0
-		panel.offset_bottom = -64.0
 	_console = panel
 	panel.visibility_changed.connect(_update_zoom_lock)
 	var col := VBoxContainer.new()
@@ -1075,7 +1115,7 @@ func _place_flyouts() -> void:
 		if is_instance_valid(f.panel) and is_instance_valid(f.header) and f.panel.visible and f.panel.is_inside_tree():
 			var pos: Vector2 = f.header.global_position + Vector2(f.header.size.x + 4.0, 0.0)
 			if _mobile:
-				var room := get_viewport().get_visible_rect().size.y - 84.0
+				var room := get_viewport().get_visible_rect().size.y - _mobile_reserve() - 6.0
 				var sc: Control = f.panel.get_child(0)
 				sc.custom_minimum_size = Vector2(0, minf(sc.get_child(0).get_combined_minimum_size().y, room - 6.0))
 				f.panel.size = f.panel.get_combined_minimum_size()

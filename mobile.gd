@@ -5,7 +5,8 @@ extends RefCounted
 static var override := -1   # tests: 1 forces the touch layout, 0 the desktop one, -1 detects
 static var _cached := -1
 
-const SCALE_SIZE := Vector2i(640, 360)   # the layout is drawn as if the screen were this big (bigger buttons)
+const SCALE_LANDSCAPE := Vector2i(600, 340)   # the layout is drawn as if the screen were this big (bigger buttons)
+const SCALE_PORTRAIT := Vector2i(340, 600)
 
 static func active() -> bool:
 	if override >= 0:
@@ -26,7 +27,7 @@ static func active() -> bool:
 static func apply_scale(win: Window) -> void:
 	if not active() or win == null:
 		return
-	win.content_scale_size = SCALE_SIZE
+	win.content_scale_size = SCALE_PORTRAIT if win.size.y > win.size.x else SCALE_LANDSCAPE
 	win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
 
 ## A short buzz as feedback for a tap (phones that support it; elsewhere nothing happens).
